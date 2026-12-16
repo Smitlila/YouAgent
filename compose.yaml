@@ -1,0 +1,163 @@
+# YouAgent local stack. Every published port binds to 127.0.0.1 (DECISIONS D-005).
+# Host ports avoid the native Postgres (5432) and Redis (6379) already on this machine.
+name: youagent
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: infra/docker/app.Dockerfile
+  image: youagent-app:dev
+  env_file: [.env]
+  environment: &app-env
+    YOUAGENT_DB_HOST: postgres
+    YOUAGENT_DB_PORT: "5432"
+    YOUAGENT_REDIS_HOST: redis
+    YOUAGENT_REDIS_PORT: "6379"
+    YOUAGENT_S3_ENDPOINT_URL: http://garage:3900
+    YOUAGENT_LOG_JSON: "true"
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?run make init-env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make init-env}
+      POSTGRES_DB: ${POSTGRES_DB:?run make init-env}
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  redis:
+    image: redis:8-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run make init-env}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    ports: ["127.0.0.1:56379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 20s
+    restart: unless-stopped
+
+  garage:
+    image: dxflrs/garage:v2.6.0
+    # --single-node configures a one-node layout; --default-bucket creates the bucket
+    # and imports the access key from the GARAGE_DEFAULT_* variables (Garage >= 2.3).
+    command: ["/garage", "server", "--single-node", "--default-bucket"]
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?run make init-env}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN:?run make init-env}
+      GARAGE_METRICS_TOKEN: ${GARAGE_METRICS_TOKEN:?run make init-env}
+      GARAGE_DEFAULT_ACCESS_KEY: ${YOUAGENT_S3_ACCESS_KEY_ID:?run make init-env}
+      GARAGE_DEFAULT_SECRET_KEY: ${YOUAGENT_S3_SECRET_ACCESS_KEY:?run make init-env}
+      GARAGE_DEFAULT_BUCKET: ${YOUAGENT_S3_BUCKET:-youagent-media}
+    ports: ["127.0.0.1:53900:3900"]
+    volumes:
+      - ./infra/garage/garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    stop_grace_period: 20s
+    restart: unless-stopped
+
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *app
+    command:
+      - uvicorn
+      - youagent_api.main:create_app
+      - --factory
+      - --host=0.0.0.0
+      - --port=8000
+      - --timeout-graceful-shutdown=20
+      - --no-server-header
+      # No reverse proxy is trusted: never rewrite the client address from X-Forwarded-For.
+      - --no-proxy-headers
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on: &app-deps
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      garage: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    stop_grace_period: 30s
+
+  worker:
+    <<: *app
+    command:
+      - celery
+      - --app=backend.workers.celery_app:app
+      - worker
+      - --queues=default,media,publish
+      - --concurrency=2
+      - --loglevel=INFO
+      - --without-gossip
+      - --without-mingle
+    depends_on: *app-deps
+    healthcheck:
+      test: ["CMD-SHELL", "celery --app=backend.workers.celery_app:app inspect ping --destination celery@$$HOSTNAME --timeout 5 > /dev/null"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 20s
+    stop_grace_period: 60s
+
+  beat:
+    <<: *app
+    # Exactly one beat process (single scheduler leader, D-008).
+    command:
+      - celery
+      - --app=backend.workers.celery_app:app
+      - beat
+      - --schedule=/tmp/celerybeat-schedule
+      - --scheduler=backend.workers.beat:HeartbeatScheduler
+      - --loglevel=INFO
+    # The scheduler touches a heartbeat file after every tick (at least every 2 s here);
+    # one older than 60 s means the scheduling loop is stuck or dead.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os,sys,time; sys.exit(time.time() - os.path.getmtime('/tmp/youagent-beat-heartbeat') > 60)"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on: *app-deps
+    stop_grace_period: 20s
+
+volumes:
+  pgdata:
+  redisdata:
+  garage-meta:
+  garage-data:

@@ -1,0 +1,45 @@
+{
+  "_source": "Recorded from Garage v2.6.0 (dxflrs/garage) on 2026-12-16; bucket name normalized.",
+  "delete_object": {},
+  "delete_object_missing": {},
+  "get_object": {
+    "AcceptRanges": "bytes",
+    "ContentLength": 8,
+    "ContentType": "text/plain",
+    "ETag": "\"800c327aefb3f9241513cbf551abbfda\"",
+    "LastModified": {
+      "__datetime__": "2026-12-16T17:56:34+00:00"
+    },
+    "Metadata": {
+      "sha256": "x"
+    }
+  },
+  "get_object_missing": {
+    "code": "NoSuchKey",
+    "message": "Key not found",
+    "status": 404
+  },
+  "head_bucket": {},
+  "head_object": {
+    "AcceptRanges": "bytes",
+    "ContentLength": 8,
+    "ContentType": "text/plain",
+    "ETag": "\"800c327aefb3f9241513cbf551abbfda\"",
+    "LastModified": {
+      "__datetime__": "2026-12-16T17:56:34+00:00"
+    },
+    "Metadata": {
+      "sha256": "x"
+    }
+  },
+  "head_object_missing": {
+    "code": "404",
+    "message": "Not Found",
+    "status": 404
+  },
+  "put_object": {
+    "ChecksumType": "FULL_OBJECT",
+    "ETag": "\"800c327aefb3f9241513cbf551abbfda\"",
+    "VersionId": "22e08fa761d476c1a1ce3d6086ee604e62e0a7ad9958f59c81b77bc7d849d4e2"
+  }
+}

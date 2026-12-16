@@ -52,12 +52,12 @@ backend/
   domain/                 Pydantic schemas (ProductionBrief, Scene, Asset, …) with schema_version
   agents/                 orchestrator, brief_parser, strategy, research, script, storyboard, media, editor, qa_seo, analytics
   workflows/              state_machine.py, LangGraph graph + nodes, checkpointer wiring
-  providers/              base protocols, registry, pricing, mock/, local/ (kokoro, whisper), paid/ (anthropic, flux, runway, elevenlabs), google/ (youtube), storage/ (s3)
+  providers/              base protocols, registry, pricing, mock/, local/ (kokoro, whisper), paid/ (anthropic, flux, runway, elevenlabs), google/ (youtube), storage/ (ObjectStorage protocol, s3, in-memory mock)
   budget/                 accounts, reservations, ledger, guard
   editing/                ffmpeg timeline, captions (ASS/SRT/VTT), audio mix, loudness, probe, manifest, proc.py
   publishing/             approval binding, publish service, reconciler, planner
   memory/                 preferences, memories, retrieval (FTS), similarity/dedup, experiments, proposals
-  workers/                celery app, tasks, beat schedule, outbox sweep
+  workers/                celery app, tasks, outbox (dispatch, sweep, re-queue), heartbeat beat scheduler
   security/               auth, sessions, csrf, crypto, redaction, url_guard (SSRF), upload validation
 rendering/                Remotion project (M5)
 infra/                    Dockerfiles, compose overrides, garage config, Caddy (TLS), backup scripts
@@ -121,7 +121,7 @@ Additional rules (enforced in `state_machine.py` plus guarded updates):
 
 ## 6. Data model
 
-All tables use a UUIDv7 `id`, plus `created_at` and `updated_at` (UTC). Ownership chains lead back to `users`. Foreign keys are indexed.
+All tables use a UUIDv7 `id`, plus `created_at` and `updated_at` (UTC). Ownership chains lead back to `users`. Every foreign key is indexed (checked by a test against the live catalog), FKs into append-only tables are `RESTRICT`, and at most one owner can exist (D-028). As built in M1 there are 29 tables (migrations `0001`, `0002`).
 
 | Table | Key columns / constraints |
 |---|---|
@@ -130,7 +130,7 @@ All tables use a UUIDv7 `id`, plus `created_at` and `updated_at` (UTC). Ownershi
 | `channel_profiles` | niche, audience, language, tone, visual_identity, voice, target_seconds, frequency, timezone, prohibited_topics[], approval_policy, budget settings, revision |
 | `briefs` | channel_id, prompt, niche, language, target_seconds, count, style, budget_limit_micro_usd, deadline, approval_policy, schema_version, idempotency_key (unique) |
 | `workflow_runs` | brief_id, status, current_script_id, current_storyboard_id, idempotency_key (unique), error |
-| `step_attempts`, `run_events` | (run_id, step, attempt) unique; (run_id, seq) unique |
+| `step_attempts`, `run_events` | (run_id, step, attempt) unique; `seq` is a global identity cursor, written under an advisory lock so commit order equals `seq` order (D-030) |
 | `topics`, `sources`, `claims` | topic scores + rationale; source url, retrieved_at, content_sha256; claim evidence, confidence, status |
 | `scripts` | run_id, **revision**, unique (run_id, revision), hook, body, payoff, claim_ids[], est_seconds, tsv (FTS) |
 | `storyboards`, `scenes` | storyboard unique (run_id, revision). Scenes: order, start_ms, duration_ms, narration, visual_prompt, asset_type, asset_id, claim_ids[], motion, transition |
@@ -138,14 +138,15 @@ All tables use a UUIDv7 `id`, plus `created_at` and `updated_at` (UTC). Ownershi
 | `renders` | kind (preview/final), uri, sha256, manifest_uri, captions_uri, probe, qa_report |
 | `approvals` | render_sha256, metadata_sha256, channel_id, scheduled_at, approver_id, approved_at, status (active/invalidated) |
 | `publish_jobs` | approval_id **unique**, status, upload_session_uri, youtube_video_id, attempts, last_error |
-| `analytics_snapshots` | publish_job_id, window, metrics, source (real/fixture), fetched_at |
+| `analytics_snapshots` | publish_job_id, metric_window, metrics, source (real/fixture), fetched_at |
 | `memories` | kind (preference_hint, style_example, rejected_idea, performance_summary), content, source, confidence, provenance, deleted_at |
 | `experiments` | channel_id, hypothesis, variable, variants, min_samples, status, result |
 | `strategy_proposals` | proposal, evidence, status (pending/accepted/rejected), decided_by, decided_at |
 | `budget_accounts` | (scope, period_key) unique, limit, reserved, committed |
 | `cost_ledger` | append-only: kind (reserve/commit/release/adjust), amount, provider, external_job_id, step_attempt_id |
-| `audit_events` | actor, action, target, at, summary (no sensitive payloads) |
-| `outbox_events` | topic, payload, status, available_at, attempts, dispatched_at |
+| `audit_events` | append-only (trigger): actor, action, target, at, summary, correlation_id (no sensitive payloads) |
+| `outbox_events` | topic, payload (keys declared per topic), status, available_at, attempts, dispatched_at, consumed_at, last_error, correlation_id (D-031) |
+| `claim_sources`, `experiment_assignments`, `budget_reservations` | claim↔source evidence; experiment↔run; open reservations for reconciliation |
 
 ## 7. API (`/api/v1`)
 
@@ -193,7 +194,7 @@ Mock behaviour (for a fresh checkout and CI):
 - **Network:** every port binds to loopback. Egress goes only through `url_guard`: an https allow-list per provider, private, link-local and metadata IPs blocked, and redirects re-validated.
 - **Untrusted text** (web pages, captions, provider responses) is delimited and labeled as data in prompts. It is never used for routing.
 - **Uploads:** content sniffing, size limits, random storage keys, no user-supplied paths.
-- **Storage:** private buckets, scoped keys, presigned GETs that expire within 15 minutes.
+- **Storage:** private buckets, scoped keys, presigned GETs that expire within 15 minutes. All access goes through the `ObjectStorage` interface (S3 adapter or in-memory mock, one shared contract suite, D-034).
 - **Subprocesses:** argument arrays, timeouts, a scratch directory per job.
 - **Audit:** the audit log records actor, action and target, but never prompts, keys or tokens.
 
@@ -202,11 +203,12 @@ Mock behaviour (for a fresh checkout and CI):
 - structlog JSON logs carry a `correlation_id` (propagated API → outbox → task) and the `run_id`.
 - `/metrics` (Prometheus text format, loopback only) reports queue depth, step durations, error rate by kind, and cost by provider and tier.
 - The dashboard's "System health" view shows the same data from the database.
-- `/health` is liveness. `/ready` checks the DB, Redis, Garage and the Alembic head.
+- `/health` is liveness. `/ready` checks the DB, Redis, Garage and the Alembic head, and answers within about 5 seconds even if a dependency stalls.
+- Metrics and access logs use route templates (never raw paths); access logs include `user_id` once authenticated. Routine outbox-sweep heartbeat lines are filtered out (D-027).
 
 ## 11. Backup and recovery
 
-- M1: `make backup` / `make restore` (pg_dump -Fc).
+- M1: `make backup` (pg_dump custom format, mode 600, verified readable) / `make restore FILE=…` (restores into `youagent_restore_check` by default; overwriting the main database needs `FORCE=1`).
 - M8: adds a bucket manifest (keys + sha256), 14-day retention, and a documented restore drill into a fresh Compose project that verifies row counts and media hashes.
 
 ## 12. Platform notes

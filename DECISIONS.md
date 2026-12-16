@@ -141,7 +141,7 @@ Sync SQLAlchemy 2.1 with psycopg 3 in the API (FastAPI runs sync endpoints in it
 
 ## D-021 Local S3: Garage instead of MinIO
 **Status:** Accepted, 2026-12-15 (supersedes the "MinIO locally" choice)
-MinIO Community Edition entered maintenance mode, stopped publishing official images in October 2025, and its repository has since been archived. Garage (`dxflrs/garage`, pinned v2.x) is lightweight, single-node friendly and actively maintained. It runs unmodified as a separate service, so its AGPL-3.0 licence places no obligations on YouAgent's code. The storage adapter is generic S3 (`boto3`, path-style, region `garage`), so SeaweedFS, RustFS or AWS S3 are a config change away. Garage's bucket and key bootstrap runs in a Compose init job. **M1 gate verifies** put/get, multipart upload and presigned GET against Garage.
+MinIO Community Edition entered maintenance mode, stopped publishing official images in October 2025, and its repository has since been archived. Garage (`dxflrs/garage`, pinned v2.x) is lightweight, single-node friendly and actively maintained. It runs unmodified as a separate service, so its AGPL-3.0 licence places no obligations on YouAgent's code. The storage adapter is generic S3 (`boto3`, path-style, region `garage`), so SeaweedFS, RustFS or AWS S3 are a config change away. ~~Garage's bucket and key bootstrap runs in a Compose init job.~~ *Amended in M1:* Garage v2.6 runs as `server --single-node --default-bucket` with the key and bucket supplied by `GARAGE_DEFAULT_*` environment variables, so no init job is needed. Only the S3 port (53900) is published; the admin API (3903) stays inside the Compose network. **M1 gate verified** put/get, multipart upload, and presigned GET with expiry against Garage. Note: Garage rejects an expired presigned URL with `400 InvalidRequest (Date is too old)`, where AWS returns `403 AccessDenied`; callers must treat both as expiry.
 
 ## D-022 Phase-gated delivery process
 **Status:** Accepted, 2026-12-15 (owner directive)
@@ -159,5 +159,58 @@ Under phase-by-phase verification, M2 and M3 are each split into two independent
 **Status:** Accepted, 2026-12-15
 - Python line coverage: **≥ 85%** overall for `backend/` + `apps/api/`, and **≥ 90%** for critical modules (`workflows/state_machine`, `budget/`, `publishing/`, `security/`). Measured with pytest-cov and reported as actual numbers.
 - Web: Vitest for logic modules (target ≥ 70%), and Playwright for user flows (coverage is not measured for the UI).
-- Security scans (all free, run through `uv tool` or Docker images, so no host installs): `pip-audit`, `bandit`, `ruff --select S`, `npm audit --omit=dev --audit-level=high`, `gitleaks`, and from M8 `trivy` on built images.
+- Security scans (all free, no host installs): `pip-audit` and `bandit` pinned in the uv lockfile's dev group (*amended in M1*), `gitleaks` as a digest-pinned Docker image, plus `ruff --select S`, `npm audit --omit=dev --audit-level=high`, `gitleaks`, and from M8 `trivy` on built images.
 - Blocking: any failing test, any lint, format or type error, any high or critical vulnerability without a documented exception, any secret finding, or coverage below the threshold for the phase's new code.
+
+## D-026 Container and network hardening (M1)
+**Status:** Accepted, 2026-12-16
+Every published port binds to 127.0.0.1. Garage's admin API is not published at all. Redis requires a password (`--requirepass`). The app containers (`api`, `worker`, `beat`, `migrate`) run as non-root uid 10001 with a read-only root filesystem, a tmpfs `/tmp`, `no-new-privileges` and all Linux capabilities dropped. The app image installs the project as a regular wheel (no source mounts) and is rebuilt with `--reinstall-package youagent`, because uv keys its cached build of a local project on `pyproject.toml` only and would otherwise ship stale code after a source-only change (found during M1 verification). uvicorn runs with `--no-proxy-headers`, so `X-Forwarded-For` can never rewrite the client address used by the per-IP login limit. Beat's healthcheck reads a heartbeat file that `backend.workers.beat.HeartbeatScheduler` touches after every scheduler tick (Celery does not rewrite its schedule file on a fixed cadence, so that file's age is not a liveness signal; found in the second M1 review).
+
+## D-027 API routing and observability conventions (M1)
+**Status:** Accepted, 2026-12-16
+- Every router declares its full prefix (`/api/v1`, `/api/v1/auth`) and is included without one. With FastAPI 0.168's lazily included routers, `scope["route"].path` inside an included router omits the include prefix, which made metric and log labels ambiguous.
+- Metrics and access logs use the route *template* (never the raw path), so label cardinality stays bounded. Unmatched paths are labelled `unmatched`.
+- Unhandled errors are converted to the error envelope inside `RequestContextMiddleware`, so 500 responses keep the correlation ID and security headers. Oversized bodies are rejected with 413, including streamed bodies (the app sees a synthetic disconnect).
+- `user_id` reaches the access log through `request.state` (sync dependencies run in a worker thread with a copied context, so a contextvar bound there would be lost).
+- Log redaction replaces values under secret-like keys (`password`, `passphrase`, `token(s)`, `secret`, `api_key`, `cookie`, `authorization`, …) except known LLM usage counters (`input_tokens`, `max_tokens`, `token_count`, …), and scrubs credential-shaped values (Anthropic/OpenAI/AWS/Google API keys, Google OAuth access and refresh tokens, GitHub tokens, private keys, credentials in database URLs, bearer tokens).
+- Celery's routine INFO lines for the 2-second outbox sweep (~130k lines/day) are dropped by a narrow logging filter. Warnings, errors and all other tasks stay visible, and the sweep logs its own `outbox_sweep` event whenever it dispatches anything.
+
+## D-028 Database integrity rules (M1)
+**Status:** Accepted, 2026-12-16
+- `cost_ledger` and `audit_events` are append-only, enforced by `BEFORE UPDATE OR DELETE` triggers (not only by application code).
+- Foreign keys **into** append-only tables use `RESTRICT`, never `SET NULL`/`CASCADE`, because nulling a column is an UPDATE the trigger rejects. Users with history are deactivated (`is_active = false`), never deleted.
+- The single-owner rule is enforced by a partial unique index (`uq_users_single_owner`), and email uniqueness is case-insensitive (`lower(email)`).
+- Every foreign key has an index whose leading columns are the FK columns. An integration test checks the live catalog, so a new unindexed FK fails CI.
+- A reserved word is never used as a column name (`analytics_snapshots.metric_window`, not `window`).
+- Migrations that have been applied anywhere are never edited. Review fixes in M1 went into revision `0002` rather than amending `0001`.
+- Migrations run without the application's 30-second `statement_timeout`, so index builds and backfills are never cancelled partway.
+
+## D-029 Login rate limiting (M1)
+**Status:** Accepted, 2026-12-16
+Fixed windows in Redis, per email (default 5 per 15 minutes) and per client IP (20 per 15 minutes). **Every attempt is counted first**, atomically (INCR in one MULTI/EXEC), and only then compared with the limit, so concurrent guesses cannot all read a stale count (a race found in the M1 code review; covered by a 40-thread test). A successful login clears the per-email counter. If Redis is unavailable, login fails closed with 503. Forwarded headers are ignored because no reverse proxy is trusted.
+
+## D-030 Run-event ordering for SSE resumption (requirement for M2a/M3b)
+**Status:** Accepted, 2026-12-16
+`run_events.seq` is an identity value assigned at INSERT, not at commit, so two concurrent writers could commit out of order, and an SSE client resuming from `seq > last_seen` would skip an event. **Rule:** code that inserts run events must first take the transaction-scoped advisory lock `youagent.run_events` (`backend.db.locks.try_advisory_xact_lock` in a blocking variant), which makes commit order equal `seq` order. Run-event volume is small (dozens per run), so the serialization is cheap. M1 creates the table but writes no run events; M2a implements the writer with a concurrency test.
+
+## D-031 Outbox reliability details (M1)
+**Status:** Accepted, 2026-12-16 (extends D-006)
+- Each topic declares its allowed payload keys. Unknown topics, unexpected keys and the reserved keys (`outbox_event_id`, `correlation_id`) are rejected at write time.
+- Dispatch claims rows with `FOR UPDATE SKIP LOCKED`; a post-commit kick gives low latency, and the beat sweep (every 2 s, under an advisory lock) is the guarantee.
+- A consumer marks the event consumed in its own work transaction (`consumed_at`), which makes redelivery harmless. When a consumer gives up for good, an `on_failure` hook marks the event `failed` with the error class.
+- The sweep re-queues events that were dispatched but not consumed for longer than `outbox_redispatch_after_s` (default 4 h; validated to exceed the broker visibility timeout plus the hard task time limit, so a live delivery is never duplicated). The attempt cap (default 10) applies to every dispatch, including re-queued ones, so a repeatedly lost message ends as `failed` instead of looping. An event re-queued as stale whose original consumer then finished is closed without being sent again.
+
+## D-032 M1 scope adjustments (moved, not dropped)
+**Status:** Accepted, 2026-12-16
+- LangGraph checkpointer tables and `config/providers.yaml` → **M2a**, where LangGraph and the provider registry first exist.
+- FFmpeg in the worker image → **M2b** (the FFmpeg editor). FFmpeg is installed on the host for later tests.
+- Prettier pre-commit hook and `npm audit` → **M3a**, with the first web code.
+- `make demo` exits non-zero with an explicit "arrives in M2b" message, and `make test-e2e` says Playwright tests arrive in M3a, rather than pretending to work.
+
+## D-033 Tooling and supply-chain pinning (M1)
+**Status:** Accepted, 2026-12-16
+Python dependencies (runtime and dev, including pip-audit and bandit) are locked in `uv.lock` and audited from a hashed export. Base images are pinned by tag (`python:3.12-slim-bookworm`, `postgres:16-alpine`, `redis:8-alpine`, `dxflrs/garage:v2.6.0`, `ghcr.io/astral-sh/uv:0.13.15`); gitleaks is pinned by digest. GitHub Actions are pinned to full commit SHAs (checkout v7.0.1, setup-uv v10.4.2). Pre-commit runs ruff and mypy from the project environment, so hook and CI versions never drift.
+
+## D-034 Object storage interface, mock and contract tests (M1)
+**Status:** Accepted, 2026-12-16
+`backend.providers.storage.base.ObjectStorage` is the vendor-neutral interface; the API depends on it, not on a concrete class. Implementations: `S3Storage` (Garage locally, any S3 remotely) and `InMemoryStorage` (mock, `mock://` presigned URLs). A single contract suite (`tests/contract/test_storage_contract.py`) runs against both; the S3 side is driven by responses recorded from Garage v2.6.0 (`tests/fixtures/storage/garage_responses.json`) through botocore's Stubber, so it needs no running service. Behaviour pinned by the contract: SHA-256 on every write, `NotFoundError` for missing objects (Garage answers `NoSuchKey` on GET but a bare `404` on HEAD), idempotent delete, bounded reads (a single GET, read capped at `max_bytes + 1`, stream always closed), key validation before any network call, and bounded presign lifetimes. Readiness uses a separate client with a 2 s connect / 3 s read timeout and no retries.

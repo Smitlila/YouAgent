@@ -1,0 +1,16 @@
+# gitleaks configuration: default rules plus allow-lists for local-only files.
+title = "YouAgent"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Gitignored local files that are never committed (secrets live only in .env)"
+paths = [
+  '''(^|/)\.env$''',
+  '''(^|/)\.venv/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)\.(mypy|ruff|pytest)_cache/''',
+  '''(^|/)backups/''',
+  '''(^|/)htmlcov/''',
+]

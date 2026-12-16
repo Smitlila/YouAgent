@@ -52,7 +52,7 @@ Also update `BUILD_STATUS.md`, `DECISIONS.md`, `README.md` and any affected docs
 
 ## Environment facts (macOS arm64)
 - Python: `/opt/homebrew/bin/python3.12` (the default `python3` is 3.11, so do not use it). Kokoro requires Python <3.13.
-- Native Postgres (5432) and Redis (6379) already run on the host. Compose host ports: **Postgres 55432, Redis 56379, Garage S3 53900 (admin 53903), API 8000, web 3000**, all on 127.0.0.1.
+- Native Postgres (5432) and Redis (6379) already run on the host. Compose host ports: **Postgres 55432, Redis 56379, Garage S3 53900, API 8000, web 3000**, all on 127.0.0.1. Garage's admin API (3903) is not published (D-026).
 - FFmpeg is not on the host. It is in the worker image. Docker VM: 8 GB RAM, 8 CPUs.
 - **The disk is about 90% full.** Prune build caches, check `docker system df` each phase, and never keep large media in the repo.
 - Use the session scratchpad for temporary files, not `/tmp`.
@@ -66,7 +66,7 @@ A modular monolith (`backend/` domain + `apps/api` FastAPI) runs as `api`, `work
 - Pydantic v2 at every boundary. **Sync** SQLAlchemy 2.1 with typed `Mapped[]` everywhere (D-020). Repositories own the queries.
 - IDs: UUIDv7 (`backend.core.ids`). Times: UTC-aware only (`backend.core.clock.utcnow()`). Money: `int` micro-USD. Never use a float for money.
 - Errors: raise domain errors from `backend.core.errors`, which the API maps to the error envelope. No bare `except:`. Never swallow an error without logging and re-raising or converting it.
-- Subprocesses: only through `backend/editing/proc.py` (argument arrays, `shell=False`, timeouts).
+- Subprocesses: application code only through `backend/editing/proc.py` (argument arrays, `shell=False`, timeouts; arrives in M2b). Tests and `infra/scripts` may call `subprocess.run` directly, but always with argument arrays, `shell=False` and a timeout.
 - HTTP egress: only through `backend/security/url_guard.py`, with explicit timeouts on every client.
 - Logging: `structlog`, carrying `correlation_id` and `run_id`. Never log secrets, tokens, full prompts or raw provider payloads.
 - Every provider adapter needs a mock counterpart plus contract tests with recorded fixtures.

@@ -1,0 +1,35 @@
+"""Test-wide configuration.
+
+Tests never touch development data: they use the `youagent_test` database and
+Redis logical DB 15. This module runs before any test module imports the
+application, so the cached settings and the module-level Celery app see these
+overrides.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+os.environ["YOUAGENT_ENVIRONMENT"] = "test"
+os.environ["POSTGRES_DB"] = "youagent_test"
+os.environ["YOUAGENT_REDIS_DB"] = "15"
+os.environ["YOUAGENT_LOG_JSON"] = "false"
+os.environ["YOUAGENT_LOG_LEVEL"] = "WARNING"
+
+
+from backend.core.settings import Settings
+
+TEST_DB_NAME = "youagent_test"
+
+
+def make_settings(**overrides: Any) -> Settings:
+    """Settings independent of `.env`, for unit tests."""
+    values: dict[str, Any] = {
+        "POSTGRES_PASSWORD": "unit-db-password",
+        "REDIS_PASSWORD": "unit/redis@password",
+        "s3_access_key_id": "GK00000000000000000000000000000000",
+        "s3_secret_access_key": "unit-s3-secret",
+    }
+    values.update(overrides)
+    return Settings(_env_file=None, **values)

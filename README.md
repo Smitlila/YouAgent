@@ -2,7 +2,7 @@
 
 YouAgent is a personal AI studio for YouTube Shorts. You describe what you want, for example *"Create two original science Shorts for tomorrow, cinematic style, $5 total cap."* YouAgent then researches the topic with cited sources, writes an original script, builds a storyboard, generates visuals and narration, renders a 1080×1920 video, and checks quality. It publishes only after you approve that exact video. Afterwards it learns from the performance numbers and **proposes** changes, which you can accept or reject.
 
-> **Status: M0 (planning + technical review) complete, awaiting owner approval.** No application code exists yet. Progress is tracked in [BUILD_STATUS.md](BUILD_STATUS.md).
+> **Status: M1 (Foundation) implemented and verified, awaiting owner approval.** The platform foundation runs: database, background jobs, object storage, owner login and health checks. The creative pipeline (research → script → video) starts in M2a, so there is nothing to generate yet. Progress is tracked in [BUILD_STATUS.md](BUILD_STATUS.md).
 
 ## How it is being built
 One phase at a time (11 phases, M0 to M8, with M2 and M3 each split in two). Each phase is reviewed, implemented, fully verified (tests, linting, type checks, security scans, code review), and reported to the owner. It is committed locally only after the owner approves it. The next phase starts only with the owner's explicit authorization. See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
@@ -30,19 +30,29 @@ Next.js 16 + Tailwind dashboard · FastAPI (Python 3.12) · PostgreSQL 16 · Red
 | [docs/TECHNICAL_REVIEW.md](docs/TECHNICAL_REVIEW.md) | Pre-implementation review findings and resolutions |
 | [CLAUDE.md](CLAUDE.md) | Rules for Claude Code sessions |
 
-## Quickstart
-*Available after M1.* The planned commands are:
+## Quickstart (works today)
+Prerequisites: Docker Desktop running, and [uv](https://docs.astral.sh/uv/) (`brew install uv`).
 ```bash
-cp .env.example .env        # placeholders only; mock mode needs no keys
-make up                     # start the stack on 127.0.0.1
-make migrate
-make demo                   # one prompt → a playable MP4, no credentials
-open http://127.0.0.1:3000
+uv sync                                    # install Python dependencies (locked)
+make init-env                              # create .env with generated local secrets (never committed)
+make up                                    # build and start everything on 127.0.0.1; waits until healthy
+curl http://127.0.0.1:8000/api/v1/ready    # every dependency check should say ok
+make create-owner EMAIL=you@example.com    # prompts for a password (12+ characters)
 ```
-Other commands: `make down`, `make test`, `make backup`, `make restore`.
+API reference: http://127.0.0.1:8000/api/v1/docs. Stop with `make down` (your data is kept).
+
+| Command | What it does |
+|---|---|
+| `make up` / `make down` / `make ps` / `make logs` | Start, stop, inspect the stack |
+| `make migrate` | Apply database migrations (also runs automatically on `make up`) |
+| `make test` | All tests with coverage (needs `make up`); `make test-unit` needs nothing running |
+| `make lint` / `make typecheck` / `make audit` | Code quality, types, security scans |
+| `make check` | Everything CI runs |
+| `make backup` / `make restore FILE=…` | Database backup; restore into a separate check database |
+| `make demo` | Arrives in M2b (first mock-generated Short) |
 
 ## Requirements
-macOS or Linux, Docker Desktop (at least 8 GB for the VM), about 15 GB of free disk, and Python 3.12 plus Node 22 for host development.
+macOS or Linux, Docker Desktop (at least 8 GB for the VM), about 15 GB of free disk, and uv (it provides Python 3.12). Node 22 is needed from M3a, for the dashboard.
 
 ## What you will need to provide (later)
 API keys (Anthropic, Runway, Black Forest Labs), a Google OAuth client and access to your channel, your niche and style preferences, and explicit approval for any spending or publishing. See [docs/API_PROVIDERS.md](docs/API_PROVIDERS.md#5-owner-setup-checklist-live-mode).

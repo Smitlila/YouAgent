@@ -61,6 +61,8 @@ Coverage thresholds (D-025): ≥85% overall Python, ≥90% critical modules. Rea
 10. CI: `.github/workflows/ci.yml` (lint, types, tests with service containers, audit). Committed locally, **not pushed** 👤.
 11. Basic `make backup` / `make restore` (pg_dump).
 
+**As delivered (D-032):** the `config/providers.yaml` skeleton and the LangGraph checkpointer schema moved to M2a, FFmpeg in the worker image to M2b, and the prettier hook to M3a. `garage-init` was not needed: Garage v2.6 bootstraps its key and bucket itself (D-021). The code review added migration `0002` (FK indexes, single-owner constraint, RESTRICT into append-only tables, D-028).
+
 **Acceptance criteria**
 - 🧪 From a clean state, `make up` brings every container to healthy. `make migrate` reaches head. `alembic downgrade base && alembic upgrade head` succeeds.
 - 🧪 `/health` returns 200. `/ready` returns 200 when every dependency is up, and 503 with the failing dependency named when one is stopped.
@@ -72,8 +74,9 @@ Coverage thresholds (D-025): ≥85% overall Python, ≥90% critical modules. Rea
 
 ### M2a — Core domain and durable workflow (mock)
 **Depends on:** M1.
-**Scope:** domain schemas (versioned); state machine + guarded transitions; `step_attempts`/`run_events`; budget accounts, reservations, ledger, pricing model, `BudgetGuard`; provider protocols + registry + tiers; **mock adapters** for every category (real files); agents (orchestrator, rule-based brief parser, strategy, research, script, storyboard, media) with typed I/O and bounded JSON repair; basic similarity module; LangGraph graph through `generating` with the PostgresSaver, idempotent nodes and the spend-approval interrupt; narration single pass → alignment → scene re-timing.
+**Scope:** domain schemas (versioned); state machine + guarded transitions; `step_attempts`/`run_events`; budget accounts, reservations, ledger, pricing model, `BudgetGuard`; provider protocols + registry + tiers; **mock adapters** for every category (real files); agents (orchestrator, rule-based brief parser, strategy, research, script, storyboard, media) with typed I/O and bounded JSON repair; basic similarity module; LangGraph graph through `generating` with the PostgresSaver, idempotent nodes and the spend-approval interrupt; narration single pass → alignment → scene re-timing. **Carried over from M1 (D-032):** the LangGraph checkpointer schema (in a migration) and the `config/providers.yaml` skeleton consumed by the provider registry. **Run-event writer** inserts under the advisory lock `youagent.run_events` so commit order equals `seq` order (D-030).
 **Acceptance criteria**
+- 🧪 Run events: concurrent writers never commit out of `seq` order (concurrency test that resumes a cursor while writers race).
 - 🧪 One brief with `count: 2` → 2 runs → each reaches the end of `generating`, with mock assets in Garage (hashes stored, provider=`mock`).
 - 🧪 Kill the worker during `generating` and restart: the run completes, completed steps are not re-executed, and no asset is created twice.
 - 🧪 Every allowed transition succeeds and every disallowed transition is rejected (table-driven test of the full matrix).
@@ -84,7 +87,7 @@ Coverage thresholds (D-025): ≥85% overall Python, ≥90% critical modules. Rea
 
 ### M2b — Rendering, QA, approvals, API and demo (completes the spec's M2 gate)
 **Depends on:** M2a.
-**Scope:** FFmpeg editor (Ken Burns, clips, transitions, ASS captions in safe zones, music ducking, two-pass loudnorm, preview + final, manifest, SRT/VTT, contact sheet); QA/SEO agent (technical, evidence coverage, originality, policy flags, metadata, the "not a guarantee" disclaimer); approval binding + invalidation; all spec §05 endpoints + the supporting endpoints in ARCHITECTURE §7 that exist by now; SSE; cancel/retry with in-flight disclosure; `youagent demo "<prompt>"`; `docs/API.md`.
+**Scope:** FFmpeg in the worker image (carried over from M1, D-032); FFmpeg editor (Ken Burns, clips, transitions, ASS captions in safe zones, music ducking, two-pass loudnorm, preview + final, manifest, SRT/VTT, contact sheet); QA/SEO agent (technical, evidence coverage, originality, policy flags, metadata, the "not a guarantee" disclaimer); approval binding + invalidation; all spec §05 endpoints + the supporting endpoints in ARCHITECTURE §7 that exist by now; SSE; cancel/retry with in-flight disclosure; `youagent demo "<prompt>"`; `docs/API.md`.
 **Acceptance criteria**
 - 🧪 One prompt → a playable MP4 via `make demo`, with no credentials. ffprobe: h264 High, yuv420p, aac 48 kHz, 1080×1920, 30 fps, 30–60 s. Measured integrated loudness −14 ± 1 LUFS, true peak ≤ −1 dBTP.
 - 🧪 Restart mid-`rendering` → the run resumes and the final MP4 is valid.
@@ -95,7 +98,7 @@ Coverage thresholds (D-025): ≥85% overall Python, ≥90% critical modules. Rea
 
 ### M3a — UI foundation, onboarding and assistant
 **Depends on:** M2b.
-**Scope:** Next.js shell, login, theme (dark/light), responsive navigation, design system components (accessible, with loading, empty and error states); generated contracts + typed client; onboarding wizard (all spec §02 fields); provider and YouTube connection status panels (mock/local/paid tiers, actionable errors); assistant (prompt → brief preview → cost estimate → confirm); production queue with live SSE progress and cancel; TS 7 compatibility decision.
+**Scope:** Next.js shell, login, theme (dark/light), responsive navigation, design system components (accessible, with loading, empty and error states); generated contracts + typed client; onboarding wizard (all spec §02 fields); provider and YouTube connection status panels (mock/local/paid tiers, actionable errors); assistant (prompt → brief preview → cost estimate → confirm); production queue with live SSE progress and cancel; TS 7 compatibility decision. **Carried over from M1 (D-032):** prettier pre-commit hook and `npm audit` in `make audit`.
 **Acceptance criteria**
 - 🧪 Playwright: login → onboarding → assistant creates 2 runs → live progress → cancel one → completes the other (mock).
 - 🧪 Keyboard-only run of the same flow. axe: no serious or critical violations. Screenshots at 390×844 and 1440×900 reviewed.
