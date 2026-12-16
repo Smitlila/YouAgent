@@ -221,7 +221,7 @@ LangGraph 1.3 with `langgraph-checkpoint-postgres` 3.3 (PostgresSaver on a per-p
 
 ## D-036 FFmpeg and the media subprocess gateway move to M2a
 **Status:** Accepted, 2026-12-16 (amends D-032)
-The mock video provider makes real H.264 clips by animating stills, so FFmpeg is installed in the app image now (Debian bookworm package, 5.1) instead of M2b. The image grows to about 1.1 GB. Host tests use the Homebrew FFmpeg (9.1, installed 2026-12-15). Application code runs FFmpeg/ffprobe only through `backend/editing/proc.py`: allow-listed program, argument array, `shell=False`, stdin closed, a minimal environment (no secrets inherited) and a timeout; failures raise `MediaToolError` with a bounded stderr tail.
+The mock video provider makes real H.264 clips by animating stills, so FFmpeg is installed in the app image now (Debian bookworm package, 5.1) instead of M2b. The image grows to about 1.1 GB. Host tests use the Homebrew FFmpeg (9.1, installed 2026-12-15); GitHub CI installs Ubuntu 24.04's FFmpeg package before the tests. The test suite stops at start-up with a clear message when FFmpeg is not on PATH, rather than failing scattered tests. Application code runs FFmpeg/ffprobe only through `backend/editing/proc.py`: allow-listed program, argument array, `shell=False`, stdin closed, a minimal environment (no secrets inherited) and a timeout; failures raise `MediaToolError` with a bounded stderr tail.
 
 ## D-037 Provider contract, registry and tiers (M2a)
 **Status:** Accepted, 2026-12-16 (implements D-009)

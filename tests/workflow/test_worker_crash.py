@@ -103,6 +103,9 @@ def wait_for(predicate: Callable[[], bool], timeout_s: float, what: str) -> None
     raise AssertionError(f"timed out waiting for {what}")
 
 
+TERMINAL_OR_STOPPED = {s.value for s in (RunStatus.FAILED, RunStatus.CANCELED, RunStatus.BLOCKED)}
+
+
 def ready_images(db: Session, run_id: uuid.UUID) -> list[Asset]:
     db.expire_all()
     return list(db.scalars(select(Asset).where(
@@ -110,6 +113,7 @@ def ready_images(db: Session, run_id: uuid.UUID) -> list[Asset]:
         Asset.status == AssetStatus.READY.value)))  # fmt: skip
 
 
+@pytest.mark.timeout(400)  # real workers + recovery sweep; the waits below fail first
 def test_killed_worker_mid_generation_resumes_without_redoing_work(
     start_worker: Callable[[str], Worker],
     channels: Channels,
@@ -120,7 +124,15 @@ def test_killed_worker_mid_generation_resumes_without_redoing_work(
     first = start_worker("first")
     commit_and_kick(db, session_factory, send_via_celery)
 
-    wait_for(lambda: len(ready_images(db, run_id)) >= 2, 120, "the first images")
+    def first_images_ready() -> bool:
+        if len(ready_images(db, run_id)) >= 2:
+            return True
+        run = db.get_one(WorkflowRun, run_id)
+        if run.status in TERMINAL_OR_STOPPED:
+            raise AssertionError(f"run stopped before the crash: {run.status} ({run.error_code})")
+        return False
+
+    wait_for(first_images_ready, 90, "the first images")
     first.kill()
     assert first.proc.returncode == -signal.SIGKILL
 
