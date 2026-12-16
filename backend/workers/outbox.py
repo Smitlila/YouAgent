@@ -44,7 +44,15 @@ class Route:
 # write time, so a malformed event can never reach (and fail inside) a consumer.
 TOPIC_ROUTES: Mapping[str, Route] = {
     "maintenance.ping": Route("youagent.maintenance.ping", "default", frozenset({"note"})),
+    # Advance a creative run on the queue its next graph node belongs to (D-008).
+    "workflow.advance": Route(
+        "youagent.workflow.advance", "default", frozenset({"run_id", "decision"})
+    ),
+    "workflow.advance_media": Route(
+        "youagent.workflow.advance_media", "media", frozenset({"run_id"})
+    ),
 }
+WORKFLOW_TOPICS = ("workflow.advance", "workflow.advance_media")
 RESERVED_KEYS = frozenset({"outbox_event_id", "correlation_id"})
 
 

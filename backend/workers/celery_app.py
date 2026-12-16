@@ -45,6 +45,11 @@ def create_celery(settings: Settings) -> Celery:
                 "schedule": settings.outbox_sweep_interval_s,
                 "options": {"queue": "default", "expires": 30},
             },
+            "workflow-recover": {
+                "task": "youagent.workflow.recover",
+                "schedule": settings.workflow_recover_interval_s,
+                "options": {"queue": "default", "expires": 60},
+            },
         },
         timezone="UTC",
         enable_utc=True,

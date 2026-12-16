@@ -135,6 +135,20 @@ def _clean_state(engine: Engine, redis_client: redis.Redis) -> Iterator[None]:
     tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)
     with engine.begin() as conn:
         conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+        # LangGraph checkpoints (migration 0003), if the schema exists at this point.
+        checkpoint_tables = (
+            conn.execute(
+                text(
+                    "SELECT tablename FROM pg_tables WHERE schemaname = 'langgraph' "
+                    "AND tablename <> 'checkpoint_migrations'"
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if checkpoint_tables:
+            names = ", ".join(f'langgraph."{name}"' for name in checkpoint_tables)
+            conn.execute(text(f"TRUNCATE {names}"))
     redis_client.flushdb()
 
 

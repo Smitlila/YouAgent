@@ -38,6 +38,44 @@ class RunStatus(StrEnum):
     UPLOAD_UNKNOWN = "upload_unknown"
 
 
+class WorkflowStep(StrEnum):
+    """Graph nodes. Each execution is recorded as a `step_attempts` row."""
+
+    RESEARCH = "research"
+    SCRIPT = "script"
+    STORYBOARD = "storyboard"
+    SPEND_GATE = "spend_gate"
+    NARRATE = "narrate"
+    ALIGN = "align"
+    RETIME = "retime"
+    VISUALS = "visuals"
+
+
+class SpendDecision(StrEnum):
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class RunStopReason(StrEnum):
+    """`workflow_runs.error_code` values when a run is `blocked`, `failed` or `canceled`."""
+
+    # blocked: the owner must act (or a later phase must exist) before the run can go on
+    BUDGET_EXCEEDED = "budget_exceeded"
+    PRICING_UNKNOWN = "pricing_unknown"
+    PROVIDER_DISABLED = "provider_disabled"
+    AMBIGUOUS_PAID_OUTCOME = "ambiguous_paid_outcome"
+    STAGE_UNAVAILABLE = "stage_unavailable"
+    # failed: an error occurred; `/retry` (M2b) resumes from the last checkpoint
+    PROVIDER_ERROR = "provider_error"
+    LLM_OUTPUT_INVALID = "llm_output_invalid"
+    VALIDATION_ERROR = "validation_error"
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+    TOO_MANY_ATTEMPTS = "too_many_attempts"
+    INTERNAL_ERROR = "internal_error"
+    # canceled
+    SPEND_REJECTED = "spend_rejected"
+
+
 class StepStatus(StrEnum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
@@ -81,6 +119,7 @@ class AssetKind(StrEnum):
     MUSIC = "music"
     SFX = "sfx"
     CAPTIONS = "captions"
+    ALIGNMENT = "alignment"
     OTHER = "other"
 
 

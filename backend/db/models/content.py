@@ -166,6 +166,14 @@ class Script(Model):
     language: Mapped[str] = mapped_column(String(16))
     author: Mapped[str] = mapped_column(String(16), default=ContentAuthor.AGENT.value)
     schema_version: Mapped[int] = mapped_column(Integer, default=1)
+    # Derived links, set once by the pipeline: narration is generated in a single pass per
+    # script revision, then aligned (D-011). The content columns above never change.
+    narration_asset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="SET NULL"), index=True
+    )
+    alignment_asset_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="SET NULL"), index=True
+    )
     tsv: Mapped[str | None] = mapped_column(
         TSVECTOR,
         Computed(

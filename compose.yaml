@@ -15,6 +15,9 @@ x-app: &app
     YOUAGENT_REDIS_PORT: "6379"
     YOUAGENT_S3_ENDPOINT_URL: http://garage:3900
     YOUAGENT_LOG_JSON: "true"
+    # LangGraph pulls in LangSmith; tracing would send prompts off the machine (D-035).
+    LANGSMITH_TRACING: "false"
+    LANGCHAIN_TRACING_V2: "false"
   restart: unless-stopped
   read_only: true
   tmpfs: [/tmp]
@@ -117,7 +120,7 @@ services:
       - celery
       - --app=backend.workers.celery_app:app
       - worker
-      - --queues=default,media,publish
+      - --queues=default,publish
       - --concurrency=2
       - --loglevel=INFO
       - --without-gossip
@@ -125,6 +128,29 @@ services:
     depends_on: *app-deps
     healthcheck:
       test: ["CMD-SHELL", "celery --app=backend.workers.celery_app:app inspect ping --destination celery@$$HOSTNAME --timeout 5 > /dev/null"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 20s
+    stop_grace_period: 60s
+
+  # Media generation (TTS, images, clips, FFmpeg) is CPU- and memory-heavy: its own queue
+  # and one task at a time, so it never starves the default queue (D-037).
+  worker-media:
+    <<: *app
+    command:
+      - celery
+      - --app=backend.workers.celery_app:app
+      - worker
+      - --queues=media
+      - --concurrency=1
+      - --hostname=media@%h
+      - --loglevel=INFO
+      - --without-gossip
+      - --without-mingle
+    depends_on: *app-deps
+    healthcheck:
+      test: ["CMD-SHELL", "celery --app=backend.workers.celery_app:app inspect ping --destination media@$$HOSTNAME --timeout 5 > /dev/null"]
       interval: 30s
       timeout: 15s
       retries: 5

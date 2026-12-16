@@ -33,8 +33,9 @@ flowchart LR
 |---|---|---|---|
 | `web` | node:22 | Dashboard. Proxies `/api/*` | 1 |
 | `api` | python:3.12 | REST + SSE, auth, validation, guarded state transitions, outbox writes, post-commit enqueue | 1+ (stateless) |
-| `beat` | python | Outbox sweep (every 2 s), publish scheduler, analytics snapshots, reconcilers, backups, planner (opt-in). Each job runs under an advisory lock | **exactly 1** |
-| `worker` | python + ffmpeg + Kokoro + whisper | `default` queue (workflow, analytics, maintenance), `media` queue (concurrency 1), `publish` queue | 1 container, per-queue concurrency |
+| `beat` | python | Outbox sweep (every 2 s), stalled-run recovery (every 30 s, M2a), publish scheduler, analytics snapshots, reconcilers, backups, planner (opt-in). Each job runs under an advisory lock | **exactly 1** |
+| `worker` | python + ffmpeg (+ Kokoro, whisper from M4) | `default` queue (workflow planning steps, analytics, maintenance) and `publish` queue | 1 container |
+| `worker-media` | same image | `media` queue (narration, alignment, re-timing, visuals; later rendering) | concurrency **1** (D-037/D-038) |
 | `renderer` (M5) | node:22 + Chromium + Remotion | Motion-graphic templates, internal network only | 1 |
 | `postgres`, `redis`, `garage` (+ `garage-init`) | official | Infrastructure | 1 |
 
@@ -188,6 +189,11 @@ Mock behaviour (for a fresh checkout and CI):
 - Clips are FFmpeg-animated stills.
 - Narration is synthetic speech-like audio with a known duration of about 150 words per minute and exact word timings.
 - Alignment comes from those known timings.
+
+Implemented in M2a (D-037): `backend/providers/{base,config,registry,runner}.py` and `backend/providers/mock/`; configuration in `config/providers.yaml`. Every call goes through `backend/workflows/calls.py`, which reserves budget, runs the job through the runner (job ID persisted before polling), stores media in object storage with its SHA-256, and reconciles the reservation.
+
+### Workflow execution (M2a, D-038)
+`backend/workflows/graph.py` builds the LangGraph graph; `executor.advance()` runs it for one run on one queue under a per-run session advisory lock, then hands over to the other queue through the outbox. Nodes are wrapped by `nodes.run_step`, which skips finished steps, records step attempts and maps failures to `failed`/`blocked` with a stable reason code. The beat `workflow.recover` task restarts runs whose worker died. M2a ends a run at `blocked`/`stage_unavailable` after `generating`; M2b continues with rendering.
 
 ## 9. Security boundaries
 

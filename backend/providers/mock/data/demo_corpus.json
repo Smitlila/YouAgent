@@ -1,0 +1,91 @@
+{
+  "notice": "Fictional demo corpus written for YouAgent's mock mode. Tessaly is an invented ocean moon; nothing here describes the real world. URLs use the reserved .invalid top-level domain, so they never resolve. Text dedicated to the public domain (CC0).",
+  "publisher": "YouAgent demo corpus (fictional)",
+  "license_note": "Fictional demo text written for YouAgent; CC0 1.0.",
+  "topics": [
+    {
+      "key": "glass-jellies",
+      "title": "Why the glass jellies of Tessaly glow blue",
+      "documents": [
+        {
+          "slug": "glass-jellies-light",
+          "title": "Glass jellies and their blue light",
+          "content": "The glass jellies of Tessaly drift in the upper twelve meters of the Brightwater Sea. Each glass jelly carries about four hundred tiny light cells along its rim. The light cells glow blue because blue light travels farthest through Tessaly's mineral-rich water. A glass jelly flashes its rim when a current changes direction. Researchers in the story counted up to sixty flashes per minute during storms."
+        },
+        {
+          "slug": "glass-jellies-hunting",
+          "title": "How glass jellies use light to feed",
+          "content": "Glass jellies feed on drifting plankton called ember dust. Ember dust swims toward blue light at night. A hungry glass jelly can brighten its rim three times above its resting glow. Older glass jellies grow a second ring of light cells after about two Tessaly years. The second ring lets them feed in deeper, darker water."
+        },
+        {
+          "slug": "glass-jellies-seasons",
+          "title": "Glass jelly blooms through the Tessaly seasons",
+          "content": "Glass jelly blooms peak when Tessaly passes closest to its gas giant. During a bloom, a single bay can hold more than a million glass jellies. The combined glow of a bloom is bright enough to read by from a boat. Blooms fade within nine days as the ember dust runs out."
+        }
+      ]
+    },
+    {
+      "key": "ice-towers",
+      "title": "The singing ice towers of Tessaly's northern sea",
+      "documents": [
+        {
+          "slug": "ice-towers-sound",
+          "title": "Why Tessaly's ice towers hum",
+          "content": "The ice towers of the northern Pale Sea rise up to forty meters above the waves. Wind passing through hollow channels in the towers produces a low hum. Each tower hums at its own pitch because its channels differ in length. On calm days the towers fall almost completely silent."
+        },
+        {
+          "slug": "ice-towers-growth",
+          "title": "How the ice towers grow",
+          "content": "An ice tower grows when salty spray freezes onto its windward side. A young tower can gain half a meter of height in a single storm season. Towers lean toward the north pole because the strongest winds blow from the south. The oldest towers in the story are thought to be about three hundred Tessaly years old."
+        },
+        {
+          "slug": "ice-towers-navigation",
+          "title": "Sailing by the sound of the towers",
+          "content": "Fictional fishing crews on Tessaly navigate fog by listening to the towers. Sailors memorize the pitch of each tower near their home harbor. A falling pitch warns sailors that the wind is weakening. Some harbors keep a written songbook of the towers they pass."
+        }
+      ]
+    },
+    {
+      "key": "tide-gardens",
+      "title": "How Tessaly's tide-gardens farm sunlight",
+      "documents": [
+        {
+          "slug": "tide-gardens-basics",
+          "title": "Tide-gardens of the Brightwater coast",
+          "content": "Tide-gardens are shallow pools where ribbon kelp grows in tight spirals. The spirals turn slowly to keep their leaves facing the distant sun. A healthy tide-garden produces enough oxygen to keep its pool clear all year. Tide-gardens cover about a fifth of the Brightwater coastline."
+        },
+        {
+          "slug": "tide-gardens-tenants",
+          "title": "Who lives in a tide-garden",
+          "content": "Small striped crabs tend the ribbon kelp by trimming dead leaves. In return the crabs shelter inside the spirals during high tide. A single tide-garden can host around two hundred crabs. Gardens without crabs become tangled within one season."
+        },
+        {
+          "slug": "tide-gardens-light",
+          "title": "Farming light on a dim moon",
+          "content": "Tessaly receives only a third of the sunlight that Earth does. Ribbon kelp makes up for the dim light with leaves just one cell thick. Thin leaves let light reach every cell at once. During the long Tessaly night the kelp curls tightly to save energy."
+        }
+      ]
+    },
+    {
+      "key": "long-day",
+      "title": "The forty-hour day on Tessaly and its sleepy reef fish",
+      "documents": [
+        {
+          "slug": "long-day-cycle",
+          "title": "A day that lasts forty hours",
+          "content": "A full day on Tessaly lasts forty Earth hours. The moon spends roughly twenty hours in daylight and twenty in darkness. Reef animals on Tessaly have adapted to this long cycle. Many of them rest twice during a single Tessaly day."
+        },
+        {
+          "slug": "long-day-sleepy-fish",
+          "title": "The sleepy lantern fish",
+          "content": "Lantern fish on Tessaly sleep in two blocks of about six hours each. While asleep, a lantern fish tucks itself into a crack in the reef. Its scales dim to a faint green so predators pass it by. A lantern fish wakes when the water warms by about two degrees."
+        },
+        {
+          "slug": "long-day-reef-shifts",
+          "title": "Reef shifts through the long night",
+          "content": "Tessaly's reefs work in shifts through the long night. Day-feeding fish hand the reef over to night grazers after sunset. The changeover takes about forty minutes each evening. Divers in the story call this hour the reef's quiet handshake."
+        }
+      ]
+    }
+  ]
+}

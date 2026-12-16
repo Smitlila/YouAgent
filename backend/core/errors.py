@@ -90,3 +90,19 @@ class RateLimitedError(YouAgentError):
 
 class ServiceUnavailableError(YouAgentError):
     code = ErrorCode.SERVICE_UNAVAILABLE
+
+
+class InvalidTransitionError(YouAgentError):
+    code = ErrorCode.INVALID_TRANSITION
+
+
+class BudgetExceededError(YouAgentError):
+    code = ErrorCode.BUDGET_EXCEEDED
+
+
+class PricingUnknownError(YouAgentError):
+    code = ErrorCode.PRICING_UNKNOWN
+
+
+class ProviderDisabledError(YouAgentError):
+    code = ErrorCode.PROVIDER_DISABLED

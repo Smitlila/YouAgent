@@ -8,6 +8,7 @@ Secrets are `SecretStr` so they never appear in reprs or logs.
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import quote
 
@@ -85,6 +86,22 @@ class Settings(BaseSettings):
     # Dispatched-but-unconsumed events older than this are re-queued by the sweep. Must
     # exceed the longest a live delivery can take (visibility timeout + hard time limit).
     outbox_redispatch_after_s: int = Field(default=14_400, ge=60)
+
+    # --- Creative workflow (M2a) ----------------------------------------------
+    providers_config_path: Path = Path("config/providers.yaml")
+    # Per-job scratch directories are created under this directory (system temp if unset).
+    scratch_dir: Path | None = None
+    ffmpeg_path: str = "ffmpeg"
+    media_subprocess_timeout_s: int = Field(default=300, ge=5, le=3600)
+    # An active run whose execution lock is free and that has not changed for this long is
+    # re-queued by the recovery sweep (a worker died mid-step).
+    workflow_stall_after_s: int = Field(default=60, ge=5)
+    workflow_recover_interval_s: float = Field(default=30.0, gt=0, le=600)
+    # A step abandoned this many times (worker crashes) fails the run instead of looping.
+    workflow_max_step_attempts: int = Field(default=5, ge=1, le=50)
+    # Countdown before re-trying a delivery whose run is still locked by another worker.
+    workflow_lock_retry_s: int = Field(default=5, ge=1, le=300)
+    checkpointer_pool_max_size: int = Field(default=4, ge=1, le=20)
 
     @model_validator(mode="after")
     def _validate_consistency(self) -> Self:

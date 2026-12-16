@@ -53,7 +53,8 @@ Also update `BUILD_STATUS.md`, `DECISIONS.md`, `README.md` and any affected docs
 ## Environment facts (macOS arm64)
 - Python: `/opt/homebrew/bin/python3.12` (the default `python3` is 3.11, so do not use it). Kokoro requires Python <3.13.
 - Native Postgres (5432) and Redis (6379) already run on the host. Compose host ports: **Postgres 55432, Redis 56379, Garage S3 53900, API 8000, web 3000**, all on 127.0.0.1. Garage's admin API (3903) is not published (D-026).
-- FFmpeg is not on the host. It is in the worker image. Docker VM: 8 GB RAM, 8 CPUs.
+- FFmpeg 9.1 is on the host (Homebrew, used by tests); the app image has FFmpeg 5.1 (D-036). Docker VM: 8 GB RAM, 8 CPUs.
+- Use `make` targets: they export `PYTHONPATH`. A bare `uv run youagent …` cannot import `backend` because macOS marks the venv's editable `.pth` file hidden (D-041).
 - **The disk is about 90% full.** Prune build caches, check `docker system df` each phase, and never keep large media in the repo.
 - Use the session scratchpad for temporary files, not `/tmp`.
 

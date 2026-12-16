@@ -1,0 +1,84 @@
+# YouAgent provider configuration (DECISIONS D-009, D-014). No secrets here.
+#
+# - `active` picks one provider per category. Mock providers are the default: $0,
+#   deterministic, real files, labelled MOCK.
+# - Prices are integer micro-USD per `per` units ($4 per 1M tokens = rate 4000000, per
+#   1000000). A call whose price is unknown is blocked (`pricing_unknown`).
+# - Paid providers (M4) name the environment variable holding their key (`key_env`) and
+#   stay disabled unless YOUAGENT_LIVE_MODE=true and the key is present. A disabled
+#   provider is never silently replaced by another paid one.
+schema_version: 1
+
+budget:
+  retry_margin_pct: 20 # reserved on top of each estimate to cover retries
+
+active:
+  llm: mock-llm
+  search: mock-search
+  image: mock-image
+  video: mock-video
+  tts: mock-tts
+  transcription: mock-transcription
+
+providers:
+  mock-llm:
+    category: llm
+    adapter: mock.llm
+    tier: mock
+    model: mock-llm-1
+    pricing:
+      components:
+        - { unit: input_token, rate_micro_usd: 0 }
+        - { unit: output_token, rate_micro_usd: 0 }
+    options: { latency_ms: 0 }
+
+  mock-search:
+    category: search
+    adapter: mock.search
+    tier: mock
+    model: demo-corpus-1
+    pricing:
+      components:
+        - { unit: request, rate_micro_usd: 0 }
+    options: { latency_ms: 0 }
+
+  mock-image:
+    category: image
+    adapter: mock.image
+    tier: mock
+    model: mock-image-1
+    pricing:
+      components:
+        - { unit: image, rate_micro_usd: 0 }
+    options: { latency_ms: 0 }
+
+  mock-video:
+    category: video
+    adapter: mock.video
+    tier: mock
+    model: mock-video-1
+    pricing:
+      components:
+        - { unit: second, rate_micro_usd: 0 }
+    timeouts: { poll_interval_s: 0.2, poll_timeout_s: 300 }
+    options: { latency_ms: 0 }
+
+  mock-tts:
+    category: tts
+    adapter: mock.tts
+    tier: mock
+    model: mock-tts-1
+    pricing:
+      components:
+        - { unit: character, rate_micro_usd: 0 }
+    options: { latency_ms: 0 }
+
+  mock-transcription:
+    category: transcription
+    adapter: mock.transcription
+    tier: mock
+    model: mock-align-1
+    pricing:
+      components:
+        - { unit: second, rate_micro_usd: 0 }
+    options: { latency_ms: 0 }

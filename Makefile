@@ -7,11 +7,15 @@ UV ?= uv
 COMPOSE ?= docker compose
 GITLEAKS_IMAGE ?= ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
 COV_ARGS := --cov --cov-report=term-missing:skip-covered --cov-fail-under=85
+# The project's own import paths, set explicitly: on this macOS host the editable-install
+# .pth file in .venv gets the `hidden` file flag, and Python >= 3.12.2 skips hidden .pth
+# files (gh-113659), so `uv run youagent` would otherwise fail to import `backend`.
+export PYTHONPATH := $(CURDIR):$(CURDIR)/apps/api
 # Portable hard time limit (macOS has no `timeout`): perl's alarm kills a hung command.
 WITH_TIMEOUT := perl -e 'alarm shift; exec @ARGV or die "exec failed: $$!"'
 
-.PHONY: help init-env up down logs ps migrate create-owner test test-unit test-integration \
-	test-e2e lint fmt fmt-check typecheck audit check demo backup restore
+.PHONY: help init-env up down logs ps migrate create-owner brief test test-unit \
+	test-integration test-e2e lint fmt fmt-check typecheck audit check demo backup restore
 
 help: ## Show this help
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -37,6 +41,13 @@ migrate: ## Apply database migrations
 create-owner: ## Create the owner account: make create-owner EMAIL=you@example.com
 	@test -n "$(EMAIL)" || { echo "usage: make create-owner EMAIL=you@example.com" >&2; exit 2; }
 	$(UV) run youagent create-owner --email "$(EMAIL)"
+
+# The prompt is passed verbatim: `$(value ...)` stops make expanding "$5", and single quotes
+# (with embedded quotes escaped) stop the shell expanding "$..." or backticks.
+BRIEF_PROMPT = '$(subst ','\'',$(value PROMPT))'
+brief: ## Create a brief and follow its runs: make brief PROMPT="Two science Shorts, $5 cap"
+	@test -n $(BRIEF_PROMPT) || { echo 'usage: make brief PROMPT="Two science Shorts"' >&2; exit 2; }
+	$(UV) run youagent brief $(BRIEF_PROMPT)
 
 test: ## All Python tests with coverage (needs `make up`)
 	$(UV) run pytest $(COV_ARGS)

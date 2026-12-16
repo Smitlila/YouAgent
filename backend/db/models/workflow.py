@@ -22,7 +22,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.db.base import Model, enum_check, non_negative
-from backend.domain.enums import RunStatus, StepStatus
+from backend.domain.enums import RunStatus, SpendDecision, StepStatus
 
 
 class WorkflowRun(Model):
@@ -31,6 +31,11 @@ class WorkflowRun(Model):
         UniqueConstraint("brief_id", "sequence"),
         CheckConstraint("sequence >= 1", name="sequence_positive"),
         enum_check("status", RunStatus),
+        CheckConstraint(
+            "spend_estimate_micro_usd IS NULL OR spend_estimate_micro_usd >= 0",
+            name="spend_estimate_non_negative",
+        ),
+        enum_check("spend_decision", SpendDecision),  # NULL passes a CHECK constraint
     )
 
     brief_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("briefs.id", ondelete="RESTRICT"))
@@ -53,6 +58,13 @@ class WorkflowRun(Model):
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
     canceled_at: Mapped[datetime | None]
+    # Spend approval (spec §02/§08): the generation estimate and the owner's decision.
+    spend_estimate_micro_usd: Mapped[int | None] = mapped_column(BigInteger)
+    spend_decision: Mapped[str | None] = mapped_column(String(16))
+    spend_decided_at: Mapped[datetime | None]
+    spend_decided_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
 
 
 class StepAttempt(Model):
