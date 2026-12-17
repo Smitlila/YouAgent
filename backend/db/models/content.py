@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import (
     ARRAY,
     BigInteger,
+    Boolean,
     CheckConstraint,
     Computed,
     Float,
@@ -216,6 +217,7 @@ class Scene(Model):
         CheckConstraint("duration_ms > 0", name="duration_ms_positive"),
         enum_check("asset_type", SceneAssetType),
         non_negative("est_cost_micro_usd"),
+        non_negative("variant"),
     )
 
     storyboard_id: Mapped[uuid.UUID] = mapped_column(
@@ -236,3 +238,38 @@ class Scene(Model):
     motion: Mapped[str | None] = mapped_column(String(32))
     transition: Mapped[str | None] = mapped_column(String(32))
     est_cost_micro_usd: Mapped[int] = mapped_column(BigInteger, default=0)
+    # Bumped by per-scene regeneration: a new variant gets a new seed and a new asset.
+    variant: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+
+
+class PublishMetadata(Model):
+    """Immutable revision of a run's publishing metadata (title, description, tags).
+
+    Approvals bind `sha256`, the hash of the canonical form (D-044); editing any field
+    creates a new revision with a new hash, which invalidates the approval.
+    """
+
+    __tablename__ = "publish_metadata"
+    __table_args__ = (
+        UniqueConstraint("run_id", "revision"),
+        CheckConstraint("revision >= 1", name="revision_positive"),
+        CheckConstraint("char_length(title) BETWEEN 1 AND 100", name="title_length"),
+        enum_check("author", ContentAuthor),
+    )
+
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workflow_runs.id", ondelete="CASCADE"))
+    revision: Mapped[int] = mapped_column(Integer)
+    parent_revision: Mapped[int | None] = mapped_column(Integer)
+    # The script revision this metadata was written for (agent-written metadata is
+    # regenerated when the script changes; owner-written metadata is kept).
+    script_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scripts.id", ondelete="RESTRICT"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text)
+    tags: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default=text("'{}'"))
+    language: Mapped[str] = mapped_column(String(16))
+    contains_synthetic_media: Mapped[bool] = mapped_column(Boolean, default=True)
+    author: Mapped[str] = mapped_column(String(16), default=ContentAuthor.AGENT.value)
+    schema_version: Mapped[int] = mapped_column(Integer, default=1)
+    sha256: Mapped[str] = mapped_column(String(64))

@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, Header, Request, Response
 from sqlalchemy.orm import Session
 
-from backend.core.errors import ForbiddenError, UnauthenticatedError
+from backend.core.errors import ForbiddenError, UnauthenticatedError, ValidationFailedError
 from backend.core.settings import Settings
 from backend.db.models import User, UserSession
 from backend.domain.enums import UserRole
 from backend.security.auth import resolve_session
 from backend.security.rate_limit import LoginRateLimiter
 from backend.security.tokens import token_matches
+from backend.workflows.context import WorkflowContext
+from youagent_api.idempotency import IdempotentRequest, fingerprint
 from youagent_api.state import AppState
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -94,3 +97,70 @@ def require_owner(request: Request, db: DbDep, settings: SettingsDep) -> AuthCon
 
 
 OwnerDep = Annotated[AuthContext, Depends(require_owner)]
+
+
+def get_workflow(state: StateDep) -> WorkflowContext:
+    return state.workflow
+
+
+WorkflowDep = Annotated[WorkflowContext, Depends(get_workflow)]
+
+_ETAG = re.compile(r'^(?:W/)?"?r?(\d{1,9})"?$')
+
+
+def etag(revision: int) -> str:
+    return f'"r{revision}"'
+
+
+def set_etag(response: Response, revision: int) -> None:
+    response.headers["ETag"] = etag(revision)
+
+
+def if_match_revision(
+    if_match: Annotated[
+        str | None,
+        Header(
+            alias="If-Match",
+            description='The revision you edited, as its ETag (`"r3"`). Required on PATCH.',
+        ),
+    ] = None,
+) -> int | None:
+    if if_match is None:
+        return None
+    match = _ETAG.fullmatch(if_match.strip())
+    if match is None:
+        raise ValidationFailedError('If-Match must be a revision ETag such as "r3".')
+    return int(match.group(1))
+
+
+IfMatchDep = Annotated[int | None, Depends(if_match_revision)]
+
+IdempotencyKeyHeader = Annotated[
+    str | None,
+    Header(
+        alias="Idempotency-Key",
+        description="Repeat-safe key (1-128 of A-Z a-z 0-9 . _ : -). A repeat with the same "
+        "key and body replays the first response; a different body is 409.",
+    ),
+]
+
+
+def idempotent(
+    request: Request,
+    db: Session,
+    auth: AuthContext,
+    settings: Settings,
+    *,
+    key: str | None,
+    body: object,
+) -> IdempotentRequest:
+    """Claim the request's idempotency slot (a no-op when no key was sent)."""
+    route = request.scope.get("route")
+    template = getattr(route, "path", request.url.path)
+    return IdempotentRequest(
+        db=db,
+        user_id=auth.user.id,
+        key=key,
+        fingerprint=fingerprint(request.method, f"{template} {request.url.path}", body),
+        ttl_hours=settings.idempotency_ttl_hours,
+    ).begin()

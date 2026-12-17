@@ -87,9 +87,9 @@ audit: ## Dependency vulnerabilities, static security analysis and secret scan
 
 check: lint typecheck test audit ## Everything CI runs
 
-demo: ## End-to-end demo with mock providers
-	@echo "The demo pipeline arrives in M2b (first mock-rendered Short). Nothing to run yet." >&2
-	@exit 1
+DEMO_PROMPT = '$(subst ','\'',$(value PROMPT))'
+demo: ## One mock-rendered Short end to end, saved to demo-output/ (optional PROMPT="...")
+	$(UV) run youagent demo $(if $(PROMPT),$(DEMO_PROMPT),)
 
 backup: ## Back up the main database to backups/
 	infra/scripts/backup.sh

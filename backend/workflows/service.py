@@ -3,6 +3,10 @@
 - `decide_spend`: the owner approves or rejects a paused run's generation estimate. The
   decision is recorded and the status changed in one transaction, together with an audit
   entry and (on approval) the outbox event that resumes the graph. Reject → `canceled`.
+- `retry_run`: a failed or blocked run resumes at the stage of the step that stopped it,
+  with a fresh allowance of step attempts. Finished steps are skipped (idempotent nodes).
+- `cancel_run`: stops a run and lists the paid calls still in flight, which may be charged
+  anyway (spec §09: disclose non-refundable in-flight calls).
 - `recover_stalled_runs`: beat-scheduled. A run in a processing state whose execution lock
   is free (no live worker), with no undelivered start event, and unchanged for
   `workflow_stall_after_s` lost its worker mid-step; it gets a fresh start event. Nodes
@@ -12,6 +16,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta
 
 from sqlalchemy import and_, exists, or_, select
@@ -20,24 +25,145 @@ from sqlalchemy.sql.expression import Exists
 
 from backend.core.clock import utcnow
 from backend.core.correlation import get_correlation_id
-from backend.core.errors import ConflictError
+from backend.core.errors import ConflictError, InvalidTransitionError
 from backend.core.logging import get_logger
+from backend.db.audit import record_audit
 from backend.db.locks import try_advisory_xact_lock
-from backend.db.models import AuditEvent, OutboxEvent, WorkflowRun
+from backend.db.models import Asset, AuditEvent, BudgetReservation, OutboxEvent, WorkflowRun
 from backend.domain.enums import (
     ActorType,
+    AssetStatus,
     OutboxStatus,
+    ReservationStatus,
     RunStatus,
     RunStopReason,
     SpendDecision,
+    WorkflowStep,
 )
 from backend.workers.outbox import WORKFLOW_TOPICS, add_outbox_event
 from backend.workflows.events import RunEventType, append_run_event
 from backend.workflows.executor import run_lock_name
 from backend.workflows.runs import get_run, transition_run
-from backend.workflows.state_machine import PROCESSING
+from backend.workflows.state_machine import PROCESSING, can_transition
 
 log = get_logger(__name__)
+
+# The stage a retry resumes at, by the step that was running when the run stopped.
+STEP_STAGE: dict[str, RunStatus] = {
+    WorkflowStep.RESEARCH.value: RunStatus.RESEARCHING,
+    WorkflowStep.SCRIPT.value: RunStatus.SCRIPTING,
+    WorkflowStep.STORYBOARD.value: RunStatus.STORYBOARDING,
+    # The spend gate re-quotes from `storyboarding` (budget may have changed).
+    WorkflowStep.SPEND_GATE.value: RunStatus.STORYBOARDING,
+    WorkflowStep.NARRATE.value: RunStatus.GENERATING,
+    WorkflowStep.ALIGN.value: RunStatus.GENERATING,
+    WorkflowStep.RETIME.value: RunStatus.GENERATING,
+    WorkflowStep.VISUALS.value: RunStatus.GENERATING,
+    WorkflowStep.RENDER.value: RunStatus.RENDERING,
+    WorkflowStep.QA.value: RunStatus.QUALITY_REVIEW,
+}
+_NOT_RETRYABLE = {
+    RunStopReason.AMBIGUOUS_PAID_OUTCOME.value: (
+        "A paid call has an unknown outcome; it must be reconciled before a retry, so it "
+        "is never paid twice (paid providers and reconciliation arrive in M4)."
+    ),
+}
+
+
+def retry_run(session: Session, run_id: uuid.UUID, *, actor_id: uuid.UUID) -> WorkflowRun:
+    """Resume a failed or blocked run from its last checkpoint (caller commits)."""
+    run = get_run(session, run_id, for_update=True)
+    status = RunStatus(run.status)
+    if status not in {RunStatus.FAILED, RunStatus.BLOCKED}:
+        raise InvalidTransitionError(
+            "Only a failed or blocked run can be retried.", details={"status": run.status}
+        )
+    if run.error_code in _NOT_RETRYABLE:
+        raise ConflictError(_NOT_RETRYABLE[run.error_code], details={"reason": run.error_code})
+    target = STEP_STAGE.get(run.current_step or "", RunStatus.RESEARCHING)
+    previous = run.error_code
+    run.last_retry_at = utcnow()
+    session.flush()
+    transition_run(session, run_id, target, expected=status)
+    append_run_event(session, run_id, RunEventType.RETRIED,
+                     {"from": status.value, "to": target.value, "reason": previous})  # fmt: skip
+    record_audit(
+        session,
+        actor_id=actor_id,
+        action="run.retried",
+        target_type="workflow_run",
+        target_id=run_id,
+        summary=f"{status.value} -> {target.value}",
+    )
+    add_outbox_event(session, "workflow.advance", {"run_id": str(run_id)})
+    return run
+
+
+@dataclass(frozen=True, slots=True)
+class InFlightCall:
+    provider: str
+    model: str | None
+    reserved_micro_usd: int
+    external_job_id: str | None
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
+class CancelResult:
+    run: WorkflowRun
+    in_flight: tuple[InFlightCall, ...]
+
+
+def cancel_run(session: Session, run_id: uuid.UUID, *, actor_id: uuid.UUID) -> CancelResult:
+    """Cancel a run; report paid calls that are still open and may be charged anyway."""
+    run = get_run(session, run_id, for_update=True)
+    status = RunStatus(run.status)
+    if not can_transition(status, RunStatus.CANCELED):
+        raise InvalidTransitionError(
+            f"A run that is {status.value} cannot be canceled.", details={"status": run.status}
+        )
+    open_holds = session.scalars(
+        select(BudgetReservation).where(
+            BudgetReservation.run_id == run_id,
+            BudgetReservation.status.in_(
+                [ReservationStatus.RESERVED.value, ReservationStatus.UNKNOWN.value]
+            ),
+        )
+    ).all()
+    pending_jobs = session.scalars(
+        select(Asset).where(
+            Asset.run_id == run_id,
+            Asset.status == AssetStatus.PENDING.value,
+            Asset.external_job_id.is_not(None),
+        )
+    ).all()
+    in_flight = [
+        InFlightCall(h.provider, h.model, h.estimate_micro_usd, h.external_job_id, h.status)
+        for h in open_holds
+    ]
+    known_jobs = {h.external_job_id for h in open_holds if h.external_job_id}
+    in_flight += [
+        InFlightCall(a.provider, a.model, 0, a.external_job_id, "submitted")
+        for a in pending_jobs
+        if a.external_job_id not in known_jobs
+    ]
+    from backend.publishing.approvals import invalidate_run_approvals  # noqa: PLC0415 - cycle
+
+    invalidate_run_approvals(session, run_id, reason="run canceled")
+    transition_run(
+        session, run_id, RunStatus.CANCELED, expected=status,
+        error_code=RunStopReason.OWNER_CANCELED.value,
+        error_message="Canceled by the owner.",
+    )  # fmt: skip
+    record_audit(
+        session,
+        actor_id=actor_id,
+        action="run.canceled",
+        target_type="workflow_run",
+        target_id=run_id,
+        summary=f"from {status.value}; {len(in_flight)} paid call(s) in flight",
+    )
+    return CancelResult(run=run, in_flight=tuple(in_flight))
 
 
 def decide_spend(

@@ -1,6 +1,6 @@
 """The only gateway for application subprocesses (CLAUDE.md, spec §09).
 
-- The program must be one of the configured media tools (FFmpeg now; ffprobe in M2b): an allow-list,
+- The program must be one of the configured media tools (FFmpeg, ffprobe): an allow-list,
   so nothing derived from model output or user input can choose what runs.
 - Arguments are an array (`shell=False`), stdin is closed, the environment is minimal and
   every call has a timeout. On timeout `subprocess.run` kills the child.
@@ -45,17 +45,19 @@ class ToolResult:
 class MediaTools:
     ffmpeg: str
     timeout_s: float
+    ffprobe: str = "ffprobe"
 
     @classmethod
     def from_settings(cls, settings: Settings) -> MediaTools:
         return cls(
             ffmpeg=settings.ffmpeg_path,
+            ffprobe=settings.ffprobe_path,
             timeout_s=float(settings.media_subprocess_timeout_s),
         )
 
     @property
     def allowed(self) -> frozenset[str]:
-        return frozenset({self.ffmpeg})
+        return frozenset({self.ffmpeg, self.ffprobe})
 
 
 def run_tool(

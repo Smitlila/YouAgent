@@ -14,7 +14,6 @@ Each node:
 
 from __future__ import annotations
 
-import json
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,7 +21,7 @@ from typing import Any, TypedDict
 
 from langgraph.errors import GraphBubbleUp
 from langgraph.types import interrupt
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -45,6 +44,7 @@ from backend.db.models import (
     Asset,
     Claim,
     ClaimSource,
+    Render,
     Scene,
     Script,
     Source,
@@ -56,6 +56,7 @@ from backend.domain.enums import (
     AssetKind,
     AssetStatus,
     ClaimStatus,
+    QAVerdict,
     RunStatus,
     RunStopReason,
     SpendDecision,
@@ -64,16 +65,16 @@ from backend.domain.enums import (
     TopicStatus,
     WorkflowStep,
 )
+from backend.editing.proc import MediaToolError
 from backend.providers.base import (
     AlignmentRequest,
-    AlignmentResult,
     MediaResult,
     ProviderCategory,
     ProviderError,
     ProviderErrorKind,
     WordTiming,
 )
-from backend.workflows import calls
+from backend.workflows import calls, production
 from backend.workflows.context import RunFacts, WorkflowContext, load_facts
 from backend.workflows.events import RunEventType, append_run_event
 from backend.workflows.runs import (
@@ -84,6 +85,7 @@ from backend.workflows.runs import (
     start_attempt,
     transition_run,
 )
+from backend.workflows.state_machine import PROCESSING
 
 log = get_logger(__name__)
 
@@ -91,7 +93,7 @@ _INFRASTRUCTURE_ERRORS: tuple[type[BaseException], ...] = (
     SQLAlchemyError,
     ServiceUnavailableError,
 )
-ALIGNMENT_SCHEMA_VERSION = 1
+ALIGNMENT_SCHEMA_VERSION = production.ALIGNMENT_SCHEMA_VERSION
 
 
 class GraphState(TypedDict, total=False):
@@ -132,6 +134,8 @@ def classify(exc: Exception) -> Failure:  # noqa: PLR0911 - a flat error-to-outc
             return Failure(RunStatus.FAILED, RunStopReason.INSUFFICIENT_EVIDENCE, message)
         case ValidationFailedError():
             return Failure(RunStatus.FAILED, RunStopReason.VALIDATION_ERROR, message)
+        case MediaToolError():
+            return Failure(RunStatus.FAILED, RunStopReason.RENDER_ERROR, message)
         case _:
             return Failure(
                 RunStatus.FAILED, RunStopReason.INTERNAL_ERROR, f"{type(exc).__name__}: {message}"
@@ -173,10 +177,20 @@ def run_step(
         # graph from the top and must pass through its completed steps to the failed one.
         if done is not None and done(session, run):
             return CONTINUE
-        if RunStatus(run.status) not in enter_from | {status}:
+        current = RunStatus(run.status)
+        if current not in enter_from | {status}:
             log.info("step_not_applicable", step=step.value, status=run.status)
+            if current in PROCESSING:
+                # The run says it is processing, but this unfinished step cannot run from
+                # its stage: stopping it beats a recovery sweep that re-queues it forever.
+                transition_run(
+                    session, run_id, RunStatus.FAILED,
+                    error_code=RunStopReason.INTERNAL_ERROR.value,
+                    error_message=f"The {step.value} step cannot run while the run is "
+                    f"{current.value}.",
+                )  # fmt: skip
             return HALT
-        abandoned = failed_attempt_count(session, run_id, step)
+        abandoned = failed_attempt_count(session, run_id, step, since=run.last_retry_at)
         if abandoned >= ctx.settings.workflow_max_step_attempts:
             transition_run(
                 session, run_id, RunStatus.FAILED,
@@ -368,8 +382,11 @@ def _storyboard(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) ->
                         seed=facts.seed),
     )  # fmt: skip
     with ctx.sessions() as session, session.begin():
+        last = session.scalar(
+            select(func.max(Storyboard.revision)).where(Storyboard.run_id == facts.run_id)
+        )
         storyboard = Storyboard(
-            run_id=facts.run_id, revision=1, script_id=script_id,
+            run_id=facts.run_id, revision=(last or 0) + 1, script_id=script_id,
             total_duration_ms=draft.total_duration_ms,
             style={"visual_style": draft.visual_style},
         )  # fmt: skip
@@ -390,25 +407,46 @@ def _storyboard(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) ->
         get_run(session, facts.run_id, for_update=True).current_storyboard_id = storyboard.id
 
 
+def _storyboard_done(session: Session, run: WorkflowRun) -> bool:
+    """A storyboard exists for the current script (a script edit needs a new one)."""
+    if run.current_storyboard_id is None:
+        return False
+    board = session.get_one(Storyboard, run.current_storyboard_id)
+    return board.script_id == run.current_script_id
+
+
 # ----------------------------------------------------------------------- spend gate
 def generation_estimate(ctx: WorkflowContext, session: Session, run: WorkflowRun) -> int:
-    """Quoted cost of everything `generating` will buy: narration, alignment, visuals."""
+    """Quoted cost of the work `generating` still has to buy (D-045).
+
+    Narration and alignment count only while missing for the current script, and a scene
+    counts only while it has no ready visual. A fresh run therefore quotes everything; an
+    edited or regenerated one quotes just the outstanding scenes.
+    """
     script = session.get_one(Script, run.current_script_id)
     text = full_narration(script.hook, script.body, script.payoff)
     tts = ctx.registry.tts()
-    tts_entry = ctx.registry.entry(ProviderCategory.TTS)[1]
-    request = media.narration_request(text, voice="default", language=script.language)
-    total = ctx.guard.quote(tts_entry.pricing, tts.estimate_usage(request).quantities)
-    if not tts.capabilities().features.get("native_word_timestamps"):
+    total = 0
+    if script.narration_asset_id is None:
+        tts_entry = ctx.registry.entry(ProviderCategory.TTS)[1]
+        request = media.narration_request(text, voice="default", language=script.language)
+        total += ctx.guard.quote(tts_entry.pricing, tts.estimate_usage(request).quantities)
+    native = tts.capabilities().features.get("native_word_timestamps")
+    if script.alignment_asset_id is None and not native:
         align_entry = ctx.registry.entry(ProviderCategory.TRANSCRIPTION)[1]
         align_usage = ctx.registry.transcription().estimate_usage(
             AlignmentRequest(audio=media.PLACEHOLDER_FRAME, transcript=text)
         )
         total += ctx.guard.quote(align_entry.pricing, align_usage.quantities)
-    scenes = session.scalars(
-        select(Scene.est_cost_micro_usd).where(Scene.storyboard_id == run.current_storyboard_id)
+    if run.current_storyboard_id is None:
+        return total
+    outstanding = session.scalars(
+        select(Scene.est_cost_micro_usd)
+        .outerjoin(Asset, Asset.id == Scene.asset_id)
+        .where(Scene.storyboard_id == run.current_storyboard_id)
+        .where(Scene.asset_id.is_(None) | (Asset.status != AssetStatus.READY.value))
     )
-    return total + sum(scenes)
+    return total + sum(outstanding)
 
 
 # Each gate outcome (halt, continue, wait) returns where it is decided.
@@ -600,18 +638,6 @@ def _align(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) -> None
         ).alignment_asset_id = produced.asset.id
 
 
-def _load_alignment(ctx: WorkflowContext, asset: Asset) -> AlignmentResult:
-    raw = ctx.storage.get_bytes(
-        calls.object_key(asset.uri or "", ctx.storage.bucket), max_bytes=8 * 1024 * 1024
-    )
-    data = json.loads(raw)
-    if data.get("schema_version") != ALIGNMENT_SCHEMA_VERSION:
-        raise ValidationFailedError("Unsupported alignment format.")
-    return AlignmentResult.model_validate(
-        {"words": data["words"], "duration_ms": data["duration_ms"], "usage": {}}
-    )
-
-
 def _retime(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) -> None:
     with ctx.sessions() as session:
         run = get_run(session, facts.run_id)
@@ -619,7 +645,7 @@ def _retime(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) -> Non
         alignment_asset = session.get_one(Asset, script.alignment_asset_id)
         session.expunge(alignment_asset)
         storyboard_id = run.current_storyboard_id
-    alignment = _load_alignment(ctx, alignment_asset)
+    alignment = production.load_alignment(ctx, alignment_asset)
     with ctx.sessions() as session, session.begin():
         scenes = list(
             session.scalars(
@@ -655,7 +681,7 @@ def _visuals(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) -> No
         style = str(board.style.get("visual_style") or facts.style or "illustration")
         scenes = [
             (s.id, s.scene_index, s.visual_prompt, s.narration, s.asset_type, s.motion,
-             s.duration_ms, s.asset_id)
+             s.duration_ms, s.asset_id, s.variant)
             for s in session.scalars(
                 select(Scene).where(Scene.storyboard_id == board.id).order_by(Scene.scene_index)
             )
@@ -669,13 +695,23 @@ def _visuals(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) -> No
             )
         }
     store = calls.media_store(ctx, facts)
-    for scene_id, index, prompt, narration, asset_type, motion, duration_ms, asset_id in scenes:
+    for (
+        scene_id,
+        index,
+        prompt,
+        narration,
+        asset_type,
+        motion,
+        duration_ms,
+        asset_id,
+        variant,
+    ) in scenes:
         if asset_id is not None and asset_id in ready:
             continue
         still = calls.produce_asset(
             ctx, facts, attempt_id, category=ProviderCategory.IMAGE, adapter=ctx.registry.image(),
             request=media.still_request(visual_prompt=prompt, style=style, run_seed=facts.seed,
-                                        scene_index=index, caption=narration),
+                                        scene_index=index, caption=narration, variant=variant),
             kind=AssetKind.IMAGE, key=f"still:{scene_id}", store=store,
             usage_of=lambda r: r.usage.quantities, scene_index=index,
             provenance={"step": WorkflowStep.VISUALS.value, "scene_id": str(scene_id),
@@ -690,7 +726,8 @@ def _visuals(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) -> No
                     adapter=ctx.registry.video(),
                     request=media.clip_request(
                         visual_prompt=prompt, first_frame_path=frame, duration_ms=duration_ms,
-                        run_seed=facts.seed, scene_index=index, motion=motion or "static"),
+                        run_seed=facts.seed, scene_index=index, motion=motion or "static",
+                        variant=variant),
                     kind=AssetKind.VIDEO, key=f"clip:{scene_id}", store=store,
                     usage_of=lambda r: r.usage.quantities, scene_index=index,
                     provenance={"step": WorkflowStep.VISUALS.value, "scene_id": str(scene_id),
@@ -701,17 +738,29 @@ def _visuals(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) -> No
             session.get_one(Scene, scene_id, with_for_update=True).asset_id = target.id
 
 
-# ------------------------------------------------------------- end of M2a pipeline
-def rendering_unavailable(ctx: WorkflowContext, state: GraphState) -> GraphState:
-    """Generation is complete; rendering arrives in M2b, so the run waits here, honestly."""
+# ---------------------------------------------------------------------- review gate
+def review_gate(ctx: WorkflowContext, state: GraphState) -> GraphState:
+    """After quality review: wait for the owner's publish approval, or block on a fail."""
     run_id = uuid.UUID(state["run_id"])
     with ctx.sessions() as session, session.begin():
-        if RunStatus(get_run(session, run_id).status) == RunStatus.GENERATING:
+        run = get_run(session, run_id, for_update=True)
+        if RunStatus(run.status) != RunStatus.QUALITY_REVIEW:
+            return HALT
+        render = session.get(Render, run.current_render_id) if run.current_render_id else None
+        report = (render.qa_report if render else None) or {}
+        verdict = report.get("verdict")
+        if verdict == QAVerdict.FAIL.value:
+            failed = [c["message"] for c in report.get("checks", []) if c["status"] == "fail"]
             transition_run(
-                session, run_id, RunStatus.BLOCKED,
-                error_code=RunStopReason.STAGE_UNAVAILABLE.value,
-                error_message="Generation is complete. Rendering is not available yet "
-                "(it arrives in phase M2b).",
+                session, run_id, RunStatus.BLOCKED, error_code=RunStopReason.QA_FAILED.value,
+                error_message="Quality review failed: " + " ".join(failed[:5]),
+            )  # fmt: skip
+        elif verdict in {QAVerdict.PASS.value, QAVerdict.WARN.value}:
+            transition_run(session, run_id, RunStatus.AWAITING_PUBLISH_APPROVAL)
+        else:
+            transition_run(
+                session, run_id, RunStatus.FAILED, error_code=RunStopReason.INTERNAL_ERROR.value,
+                error_message="Quality review finished without a report.",
             )  # fmt: skip
     return HALT
 
@@ -728,7 +777,7 @@ STEPS: dict[WorkflowStep, dict[str, Any]] = {
     },
     WorkflowStep.STORYBOARD: {
         "status": RunStatus.STORYBOARDING, "enter_from": frozenset({RunStatus.SCRIPTING}),
-        "body": _storyboard, "done": lambda s, r: r.current_storyboard_id is not None,
+        "body": _storyboard, "done": _storyboard_done,
     },
     WorkflowStep.NARRATE: {
         "status": RunStatus.GENERATING, "enter_from": _PIPELINE,
@@ -744,5 +793,13 @@ STEPS: dict[WorkflowStep, dict[str, Any]] = {
     WorkflowStep.VISUALS: {
         "status": RunStatus.GENERATING, "enter_from": _PIPELINE,
         "body": _visuals, "done": _visuals_done,
+    },
+    WorkflowStep.RENDER: {
+        "status": RunStatus.RENDERING, "enter_from": frozenset({RunStatus.GENERATING}),
+        "body": production.render_step, "done": production.render_done,
+    },
+    WorkflowStep.QA: {
+        "status": RunStatus.QUALITY_REVIEW, "enter_from": frozenset({RunStatus.RENDERING}),
+        "body": production.qa_step, "done": production.qa_done,
     },
 }  # fmt: skip

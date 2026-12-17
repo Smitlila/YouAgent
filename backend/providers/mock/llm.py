@@ -170,11 +170,39 @@ def _plan_storyboard(context: dict[str, Any]) -> dict[str, Any]:
     return {"visual_style": style[:200], "scenes": scenes}
 
 
+_TITLE_TEMPLATES = (
+    "{topic}: the short version",
+    "{topic}, explained in under a minute",
+    "What makes {topic} so strange?",
+    "{topic} in 60 seconds",
+)
+
+
+def _write_metadata(context: dict[str, Any]) -> dict[str, Any]:
+    rng = _rng(context, "metadata")
+    topic = " ".join(str(context["topic"]).split()).rstrip(".!?")
+    title = rng.choice(_TITLE_TEMPLATES).format(topic=topic)
+    if len(title) > 90:
+        title = f"{topic[:80].rstrip()}, explained"
+    sentences = _SENTENCE.split(" ".join(str(context["narration"]).split()))
+    description = " ".join(sentences[:2])[:600]
+    if len(description) < 20:
+        description = f"A short, sourced look at {topic}."
+    words = [w.strip(".,!?:;\"'").lower() for w in topic.split()]
+    tags = [w for w in words if len(w) > 3][:6]
+    niche = context.get("niche")
+    if niche:
+        tags.append(str(niche)[:40])
+    tags += ["shorts", "explained"]
+    return {"title": title, "description": description, "tags": list(dict.fromkeys(tags))[:12]}
+
+
 _TASKS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "strategy.propose_topics": _propose_topics,
     "research.extract_claims": _extract_claims,
     "script.write": _write_script,
     "storyboard.plan": _plan_storyboard,
+    "qa.metadata": _write_metadata,
 }
 
 

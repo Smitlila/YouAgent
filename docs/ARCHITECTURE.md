@@ -55,7 +55,7 @@ backend/
   workflows/              state_machine.py, LangGraph graph + nodes, checkpointer wiring
   providers/              base protocols, registry, pricing, mock/, local/ (kokoro, whisper), paid/ (anthropic, flux, runway, elevenlabs), google/ (youtube), storage/ (ObjectStorage protocol, s3, in-memory mock)
   budget/                 accounts, reservations, ledger, guard
-  editing/                ffmpeg timeline, captions (ASS/SRT/VTT), audio mix, loudness, probe, manifest, proc.py
+  editing/                ffmpeg timeline, captions (Pillow cue images + SRT/VTT), audio mix, loudness, probe, manifest, proc.py
   publishing/             approval binding, publish service, reconciler, planner
   memory/                 preferences, memories, retrieval (FTS), similarity/dedup, experiments, proposals
   workers/                celery app, tasks, outbox (dispatch, sweep, re-queue), heartbeat beat scheduler
@@ -171,7 +171,7 @@ All tables use a UUIDv7 `id`, plus `created_at` and `updated_at` (UTC). Ownershi
 - `If-Match` on PATCH. A mismatch returns `409 stale_revision`.
 - Cursor pagination (`limit`, `cursor` → `next_cursor`).
 - Error envelope `{"error": {"code", "message", "details", "correlation_id"}}`. Codes: `validation_error`, `unauthenticated`, `forbidden`, `not_found`, `stale_revision`, `invalid_transition`, `budget_exceeded`, `pricing_unknown`, `provider_disabled`, `approval_required`, `rate_limited`, `conflict`.
-- OpenAPI is served at `/api/v1/openapi.json`, with docs in `docs/API.md`.
+- OpenAPI is served at `/api/v1/openapi.json`, with docs in [`docs/API.md`](API.md). Implemented in M2b: every spec endpoint plus `/auth/*`, `/assistant/parse`, `GET /runs`, `/runs/{id}/approve-spend`, `GET /topics`, `GET /providers` and `GET|PATCH /metadata/{id}`; the rest of the supporting list arrives with its features.
 
 ## 8. Provider layer
 
@@ -193,7 +193,13 @@ Mock behaviour (for a fresh checkout and CI):
 Implemented in M2a (D-037): `backend/providers/{base,config,registry,runner}.py` and `backend/providers/mock/`; configuration in `config/providers.yaml`. Every call goes through `backend/workflows/calls.py`, which reserves budget, runs the job through the runner (job ID persisted before polling), stores media in object storage with its SHA-256, and reconciles the reservation.
 
 ### Workflow execution (M2a, D-038)
-`backend/workflows/graph.py` builds the LangGraph graph; `executor.advance()` runs it for one run on one queue under a per-run session advisory lock, then hands over to the other queue through the outbox. Nodes are wrapped by `nodes.run_step`, which skips finished steps, records step attempts and maps failures to `failed`/`blocked` with a stable reason code. The beat `workflow.recover` task restarts runs whose worker died. M2a ends a run at `blocked`/`stage_unavailable` after `generating`; M2b continues with rendering.
+`backend/workflows/graph.py` builds the LangGraph graph; `executor.advance()` runs it for one run on one queue under a per-run session advisory lock, then hands over to the other queue through the outbox. Nodes are wrapped by `nodes.run_step`, which skips finished steps, records step attempts and maps failures to `failed`/`blocked` with a stable reason code. The beat `workflow.recover` task restarts runs whose worker died.
+
+### Rendering, review and approval (M2b, D-042 to D-047)
+After `generating`, the graph runs **render** (queue `media`), then **qa** and the **review gate** (queue `default`):
+- `render` builds a timeline from the current storyboard, the narration, its word timings and a procedural music bed, hashes it (`input_sha256`), and runs `backend/editing/render.py`: Ken Burns stills and held clips, xfade transitions, Pillow-drawn captions inside the Shorts safe zone, a MOCK badge for mock inputs, ducked music, two-pass loudnorm to −14 LUFS, H.264 High / AAC 48 kHz 1080×1920 30 fps, then ffprobe, loudness re-measurement, a 540×960 preview, sampled frames, a contact sheet, SRT/VTT and a manifest. Files go to object storage; `renders` rows (final and preview) are claimed per input hash, so a retried step reuses them.
+- `qa` writes publish metadata (revision 1, unless the owner has edited it) and an automated report: technical checks, evidence, originality (script and title similarity), policy (prohibited topics, synthetic-media disclosure, licences, sensitive wording, mock media) and metadata limits, with the "not a guarantee" disclaimer. The gate sends `fail` to `blocked`/`qa_failed`, and `pass`/`warn` to `awaiting_publish_approval`.
+- Approval binds the final render's SHA-256 and the metadata SHA-256 (with the channel id). Edits create revisions, invalidate approvals and move the run back (script → `storyboarding`; storyboard or scene → `generating` or `awaiting_spend_approval`; metadata → `awaiting_publish_approval`). `backend/workflows/edits.py` and `backend/publishing/approvals.py` hold these rules; the API only checks ownership and calls them.
 
 ## 9. Security boundaries
 

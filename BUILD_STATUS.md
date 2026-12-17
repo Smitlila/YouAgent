@@ -2,17 +2,17 @@
 
 | | |
 |---|---|
-| **Current phase** | M2a: Core domain and durable workflow (mock) |
-| **Phase state** | ✅ Implemented, verified, approved by the owner and committed (2026-12-16) |
-| **Authorized phase** | **M2a**, authorized by the owner on 2026-12-16 ("start M2a") |
-| **Next phase** | M2b (needs explicit authorization after M2a is approved and committed) |
+| **Current phase** | M2b: Rendering, QA, approvals, API and demo (completes the spec's M2 gate) |
+| **Phase state** | ✅ Complete — approved by the owner on 2026-12-17 (UTC) and committed locally (not pushed) |
+| **Authorized phase** | **M2b**, authorized by the owner on 2026-12-16 ("start M2b") |
+| **Next phase** | M3a: UI foundation, onboarding, assistant (**not authorized**; needs the owner's explicit go-ahead) |
 | **Mode** | Mock only. Live providers disabled. $0 spent |
-| **Git** | `main` tracks `origin` = https://github.com/Smitlila/YouAgent.git. M0 `0a18f5e` pushed (owner-approved). M1 `b571d20` pushed. M2a committed and pushed on the owner's instruction ("push code", 2026-12-16). Every push needs explicit owner approval |
-| **Last updated** | 2026-12-16 |
+| **Git** | `main` tracks `origin` = https://github.com/Smitlila/YouAgent.git. M0 `0a18f5e`, M1 `b571d20`, M2a `3015846` and the CI fix `165f104` are pushed (owner-approved). Every push needs explicit owner approval |
+| **Last updated** | 2026-12-17 |
 
 ## Handoff / next action
-1. M2a is complete: verified, approved by the owner and committed (evidence below).
-2. **Next: M2b**, which needs the owner's explicit authorization. Do not start it before then.
+1. M2b is complete: approved by the owner and committed locally as `M2b: rendering, QA, approvals, API and demo (mock providers)`. The commit is **not pushed**.
+2. Stop here. M3a needs the owner's explicit authorization in the conversation; then start with its pre-implementation review.
 3. Every push to `origin/main` needs explicit owner approval.
 
 ## Development process (permanent)
@@ -23,8 +23,8 @@ One phase at a time: authorize → review → implement → 10-step verification
 |---|---|---|---|---|---|
 | M0 | Inspect, plan and technical review | ✅ complete | ✅ approved | docs reviewed | ✅ `0a18f5e` |
 | M1 | Foundation | ✅ complete | ✅ 2026-12-15 | ✅ 2026-12-16 | ✅ `b571d20` |
-| M2a | Core domain and durable workflow (mock) | ✅ implemented | ✅ 2026-12-16 | ✅ 2026-12-16 | ✅ 2026-12-16 |
-| M2b | Rendering, QA, approvals, API, demo | ⏳ | ❌ | — | — |
+| M2a | Core domain and durable workflow (mock) | ✅ complete | ✅ 2026-12-16 | ✅ 2026-12-16 | ✅ `3015846` |
+| M2b | Rendering, QA, approvals, API, demo | ✅ complete | ✅ 2026-12-16 | ✅ 2026-12-17 | ✅ local, not pushed |
 | M3a | UI foundation, onboarding, assistant | ⏳ | ❌ | — | — |
 | M3b | Studio and dashboard | ⏳ | ❌ | — | — |
 | M4 | Real AI integrations | ⏳ | ❌ | — | — |
@@ -32,6 +32,62 @@ One phase at a time: authorize → review → implement → 10-step verification
 | M6 | YouTube publishing and planner | ⏳ | ❌ | — | — |
 | M7 | Analytics, memory and learning | ⏳ | ❌ | — | — |
 | M8 | Hardening and delivery | ⏳ | ❌ | — | — |
+
+## M2b pre-implementation review (2026-12-16)
+**Requirements in scope:** spec §04 (editor and captions; quality and SEO with the "not a guarantee" disclaimer; publisher approval tied to exact hashes, re-approval after edits), §05 (every API endpoint; pagination, error codes, auth, idempotency headers; stale revisions rejected), §06 (9:16 H.264/AAC 1080×1920 30 fps, 30–60 s; timing from the actual narration; word-level captions; safe zones; controlled transitions; licensed background audio; −14 LUFS / ≤ −1 dBTP; ffprobe and sampled-frame validation; reproducible manifest; caption export; reduced-resolution preview; mock mode makes a real playable MP4), §09 (argument arrays and timeouts for media tools; cancel discloses in-flight calls; restart safety), and the M2b acceptance criteria in IMPLEMENTATION_PLAN.md.
+**Dependencies:** M2a (committed `3015846`). No credentials, no spending, no external actions.
+**Architecture checks:** D-006 (immutable revisions, outbox), D-007/D-038 (idempotent nodes, IDs-only state, recovery), D-008 (render on the `media` queue, concurrency 1), D-011 (FFmpeg editor), D-012 (owner auth, CSRF), D-015 (approval binding), D-027 (API conventions), D-030 (SSE ordering), D-039 (spend gate).
+**Verified on this machine:** host FFmpeg 9.1 (Homebrew) has `loudnorm`, `ebur128`, `xfade`, `zoompan`, `sidechaincompress`, `overlay`, `tile`, but **no libass and no freetype** (`ass`, `subtitles` and `drawtext` are missing). The app image's FFmpeg 5.1 has them. Tests run on the host.
+
+**Findings and adjustments (scope moved or clarified, never dropped):**
+1. **Captions are drawn with Pillow, not libass.** Each caption cue becomes a transparent PNG laid out inside the Shorts safe zone, and FFmpeg overlays the cue track. It renders identically on the host, in CI and in the container, and the safe-zone check runs on the exact boxes drawn. SRT and VTT are exported for upload. ASS burn-in is not used, so no ASS file is produced.
+2. **Licensed background audio:** no music library exists yet (owner-supplied in M5). The editor generates a deterministic procedural music bed with FFmpeg (no third-party rights), stores it as a `music` asset with its licence, and ducks it under the narration.
+3. **Edits re-enter the pipeline through the spend gate.** Every post-render edit resets the spend decision. A scene edit or regeneration whose outstanding cost is above the auto-approve threshold waits in `awaiting_spend_approval` instead of spending silently. The state machine gains edit-back edges to `awaiting_spend_approval`. The generation estimate now counts outstanding work only (missing narration, alignment and scene visuals).
+4. **Publish metadata revisions:** title, description and tags are immutable revision rows (`publish_metadata`) with a canonical SHA-256. The metadata-only edit path in ARCHITECTURE §5 needs them. Supporting endpoints are `GET|PATCH /metadata/{id}`.
+5. **`POST /publish-jobs`** verifies the approval binding (active approval, render hash, metadata hash and channel all current). It then refuses with `provider_disabled`, because no channel can be connected before M6. No fake job is created.
+6. **Generic idempotency store:** an `Idempotency-Key` on any creating or state-changing POST replays the first response. The same key with a different request returns 409. A concurrent duplicate waits for the first request to finish and then replays it (implementation detail settled during M2b, D-046).
+7. **Retry** resumes from the stage of the step that stopped. It refuses `ambiguous_paid_outcome` (reconciliation arrives with paid providers in M4) and gives the run a fresh attempt allowance. M2a runs left at `stage_unavailable` can be retried into rendering.
+8. **Schema (migration 0004):** `publish_metadata`, `idempotency_keys`, `workflow_runs.current_render_id` / `current_metadata_id` / `last_retry_at`, `scenes.variant` (per-scene regeneration seed), and render idempotency, contact-sheet and VTT columns.
+9. **Endpoints now:** every spec §05 endpoint, plus the supporting ones whose features exist: `/auth/*`, `/assistant/parse`, `GET /runs`, `/runs/{id}/approve-spend`, `GET /topics`, `GET /providers`, `GET|PATCH /metadata/{id}`. OAuth, memories, proposals, calendar and topic-inbox decisions arrive with their features (M3b/M6/M7). `GET /analytics` is a real, paginated query; it is empty until M7.
+10. **`make demo`** needs the stack and the owner account (as `make brief` does). It follows one run to `awaiting_publish_approval` and downloads the MP4, preview, captions, contact sheet, manifest and QA report to `demo-output/` (gitignored).
+
+**No blocking gaps.** Nothing here needs an owner decision; items 1–10 are recorded as decisions D-042 to D-047.
+
+## M2b evidence (2026-12-17)
+All results below are actual command output from this machine.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint + format | `make lint` (in `make check`) | ruff: all checks passed; 183 files formatted |
+| Types | `make typecheck` | mypy --strict: no issues in 176 source files |
+| Tests | `make test` (in `make check`) | **746 passed**, 0 failed, 0 skipped, 12 min 12 s (unit, contract, integration, workflow incl. two real-worker crash tests) |
+| Coverage | `make test` | **94.64%** overall (threshold 85%); `state_machine`, `budget/summary`, `pagination`, `workflows/service` 100%; `editing/` 91–98%; `qa_seo` 95%; `approvals` 88%; `edits` 84%; API routers 81–97% |
+| Dependencies | `make audit` (pip-audit, hashed export) | No known vulnerabilities |
+| Static security | `make audit` (bandit) | No issues (2 new false positives annotated: the `"pass"` verdict and check-status enum values) |
+| Secrets | `make audit` (gitleaks dir + git) | No leaks found |
+| Migration | `test_migrations.py`, `alembic check` | 0004 up/down/up clean (from base too); no model drift; 31 tables; upgrade refuses if approvals exist (no silent re-binding) |
+| Demo, live stack | `make up` (image rebuilt), `make demo` on a throwaway database | 7 services healthy. One prompt → `awaiting_publish_approval` in **64 s** end to end; rendered by the container's FFmpeg 5.1. Independent host `ffprobe`: h264 **High**, yuv420p, **1080×1920**, **30/1** fps, AAC **48 kHz** stereo, **39.93 s** / 42.3 s. Host `ebur128`: **−14.0 LUFS**, true peak **−8.1 dBTP**. Preview 540×960. QA verdict `warn` (only `mock_media`). Throwaway DB dropped and its 40 objects deleted; the real database is untouched apart from migration 0004 |
+| Render timing | in-container profile, 40 s Short, preset `medium` | 56 s of tool time (final encode 30 s, 9 segments ≈ 1.3 s each, preview 6 s); a first demo took 6 min because the Docker VM was throttled while idle (wall vs in-VM monotonic clock: 20 min vs 63 s), re-measured at 59 s wall |
+| Crash tests | `test_worker_crash.py` | SIGKILL mid-`visuals` and SIGKILL mid-`rendering` (FFmpeg encoding) → recovered by the sweep; 1 interrupted + 1 successful attempt; finished steps not re-run; final MP4 valid (H.264 High, 1080×1920, −14 ± 1 LUFS) |
+| API acceptance | `test_api_flow.py`, `test_api_resources.py`, `test_route_protection.py` | Hash binding (wrong hash → 409; one metadata byte → old approval invalidated, publish → `approval_required`, re-approval with the new hash); 428 without If-Match, 409 stale; script → `storyboarding`, storyboard → `generating` (only the changed scene regenerated), metadata → `awaiting_publish_approval` without re-render; priced scene edit → `awaiting_spend_approval`; idempotent replay / 409 reuse / expiry; pagination walk; SSE order, `Last-Event-ID` resume, heartbeats; 401 on all 39 protected operations; 403 without CSRF on all 19 mutating operations |
+| Disk | `docker system df` | 43 GiB free; build cache trimmed to 1.9 GB (4.6 GB reclaimed) |
+
+**Bugs found and fixed during M2b (each covered by a test):**
+1. Re-approving an approved render with different settings (for example `public`) silently returned the earlier private approval. Idempotency now requires the same hashes, privacy and schedule; anything else is a conflict.
+2. Tag cleaning let `<`, `>` and control characters through and did not cap tags at 30, so agent metadata could break YouTube's limits. Fixed.
+3. An edited scene kept the cost quoted when the storyboard was first planned, so a scene edit under different prices could skip the spend gate. Changed scenes are now re-quoted.
+4. A caption token wider than the band crashed the render, and the character-count wrap heuristic could misjudge wide letters. Wrapping is now measured; an over-long token is ellipsized (SRT/VTT keep the full text).
+5. The SSE endpoint held its request's database connection for the whole stream (up to 5 minutes). It is released after the ownership check.
+6. The `Idempotency-Key` header was accidentally required (422) on creating POSTs. It is optional.
+
+**Known limitations (carried to later phases, not defects):**
+- Mock research always uses the fictional "Tessaly" corpus, so mock videos are about Tessaly whatever the prompt; real topics arrive with live providers (M4).
+- No dashboard yet (M3a/M3b): approvals and edits work through the API (documented in `docs/API.md`) and are fully tested.
+- `POST /publish-jobs` verifies the approval and then refuses with `provider_disabled` until YouTube publishing (M6). The M6 publisher must re-hash the stored bytes immediately before upload.
+- The music bed is procedural (D-043) until licensed tracks are supplied (M5, optional).
+- Rendering takes about 1 minute per Short in the container at the `medium` preset; tests use `superfast` (still H.264 High). The full suite now takes about 12 minutes.
+- Docker Desktop can throttle the VM while the Mac is idle, which stretches render times.
+- `GET /audit` lists the owner's own actions plus system actions (single-owner deployment, D-002).
 
 ## M2a evidence (2026-12-16)
 All results below are actual command output from this machine.
@@ -129,12 +185,15 @@ All results below are actual command output from this machine.
 ## Feature status: mock-tested vs live-tested
 | Feature | Tested against | Notes |
 |---|---|---|
-| PostgreSQL schema (29 tables), migrations, triggers | real Postgres 16 (Docker) | |
+| PostgreSQL schema (31 tables), migrations, triggers | real Postgres 16 (Docker) | |
 | Owner auth, sessions, CSRF, rate limiting | real Postgres + Redis | |
 | Outbox → Celery → worker | real Redis broker + real worker | |
 | Object storage | real Garage v2.6.0 + recorded-response contract tests + in-memory mock | |
 | Backup / restore | real Postgres via `docker compose exec` | |
-| AI / YouTube providers | — | not in M1 scope (M2a mocks, M4/M6 live) |
+| Creative pipeline (research → render → QA) | mock providers + real FFmpeg (host 9.1 and container 5.1) | real MP4s verified with ffprobe/ebur128 |
+| HTTP API (M2b) | real Postgres + Redis + Garage via the FastAPI app | |
+| Approval binding, edits, retry, cancel | real Postgres | publishing itself is M6 |
+| AI / YouTube providers | mock only | M4 / M6 live |
 
 ## M0 evidence (2026-12-15)
 **Environment** (`docker info`, version checks, `pg_isready`, `redis-cli ping`, `lsof`, `df -h`, `npm view`, `pip index versions`, PyPI JSON metadata):

@@ -1,6 +1,7 @@
-"""M2a acceptance: one brief with `count: 2` → 2 runs → each reaches the end of generating.
+"""M2a + M2b acceptance: a brief with `count: 2` → 2 runs → each is rendered, reviewed and
+waits for publish approval with a valid MP4.
 
-Real PostgreSQL, Redis and Garage; mock providers; both queues played in-process.
+Real PostgreSQL, Redis, Garage and FFmpeg; mock providers; both queues played in-process.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from backend.db.models import (
     Asset,
     Claim,
     ClaimSource,
+    PublishMetadata,
+    Render,
     Scene,
     Script,
     Source,
@@ -32,7 +35,6 @@ from backend.domain.enums import (
     AssetStatus,
     ClaimStatus,
     RunStatus,
-    RunStopReason,
     StepStatus,
     WorkflowStep,
 )
@@ -51,14 +53,17 @@ EXPECTED_STEPS = {
     WorkflowStep.NARRATE.value,
     WorkflowStep.RETIME.value,
     WorkflowStep.VISUALS.value,
+    WorkflowStep.RENDER.value,
+    WorkflowStep.QA.value,
 }
+PIPELINE = [Outcome.HANDOVER, Outcome.HANDOVER, Outcome.FINISHED]  # default → media → default
 
 
 def _object(storage: S3Storage, uri: str) -> bytes:
     return storage.get_bytes(uri.removeprefix(f"s3://{storage.bucket}/"))
 
 
-def test_count_two_brief_runs_both_to_the_end_of_generating(
+def test_count_two_brief_runs_both_render_and_wait_for_publish_approval(
     ctx: WorkflowContext, runner: Runner, channels: Channels, db: Session, storage: S3Storage
 ) -> None:
     channel = channels.create()
@@ -67,16 +72,15 @@ def test_count_two_brief_runs_both_to_the_end_of_generating(
 
     for run_id in run_ids:
         results = runner.run_inline(ctx, run_id)
-        assert [r.outcome for r in results] == [Outcome.HANDOVER, Outcome.FINISHED]
-        assert results[0].next_queue == Queue.MEDIA
+        assert [r.outcome for r in results] == PIPELINE
+        assert [r.next_queue for r in results[:2]] == [Queue.MEDIA, Queue.DEFAULT]
 
     titles = set()
     for run_id in run_ids:
         db.expire_all()
         run = db.get_one(WorkflowRun, run_id)
-        # Generation finished; the run waits honestly for the M2b renderer.
-        assert run.status == RunStatus.BLOCKED.value
-        assert run.error_code == RunStopReason.STAGE_UNAVAILABLE.value
+        assert run.status == RunStatus.AWAITING_PUBLISH_APPROVAL.value
+        assert run.error_code is None
         assert run.spend_estimate_micro_usd == 0
         attempts = db.scalars(select(StepAttempt).where(StepAttempt.run_id == run_id)).all()
         assert {a.step for a in attempts} == EXPECTED_STEPS  # native timestamps: no align call
@@ -86,9 +90,10 @@ def test_count_two_brief_runs_both_to_the_end_of_generating(
         titles.add(_check_research(db, run))
         scenes, narration = _check_script_and_storyboard(db, run)
         _check_assets(db, storage, run, scenes, narration)
+        _check_render(db, storage, run)
         events = [e.type for e in list_run_events(db, run_id, limit=500)]
         assert events[0] == "run.created"
-        assert "asset.ready" in events
+        assert {"asset.ready", "render.ready", "qa.completed"} <= set(events)
 
     assert len(titles) == 2, "the two runs of one brief must cover different topics"
 
@@ -133,8 +138,13 @@ def _check_script_and_storyboard(db: Session, run: WorkflowRun) -> tuple[list[Sc
 def _check_assets(
     db: Session, storage: S3Storage, run: WorkflowRun, scenes: list[Scene], narration: Asset
 ) -> None:
-    assets = db.scalars(select(Asset).where(Asset.run_id == run.id)).all()
-    assert all(a.status == AssetStatus.READY.value for a in assets)
+    every = db.scalars(select(Asset).where(Asset.run_id == run.id)).all()
+    assert all(a.status == AssetStatus.READY.value for a in every)
+    music = [a for a in every if a.kind == AssetKind.MUSIC.value]
+    assert [(a.provider, a.tier, a.cost_micro_usd) for a in music] == [
+        ("youagent-procedural-music", "local", 0)
+    ]
+    assets = [a for a in every if a.kind != AssetKind.MUSIC.value]
     assert all(a.provider.startswith("mock-") and a.tier == "mock" for a in assets)
     assert all(a.cost_micro_usd == 0 for a in assets)
     kinds = [a.kind for a in assets]
@@ -160,6 +170,42 @@ def _check_assets(
     assert _object(storage, clip_asset.uri or "")[4:8] == b"ftyp"
 
 
+def _check_render(db: Session, storage: S3Storage, run: WorkflowRun) -> None:
+    """The final render is a valid Short, its hash matches, and QA passed or warned."""
+    render = db.get_one(Render, run.current_render_id)
+    assert (render.kind, render.status) == ("final", "ready")
+    assert render.storyboard_id == run.current_storyboard_id
+    data = _object(storage, render.uri or "")
+    assert hashlib.sha256(data).hexdigest() == render.sha256
+    assert len(data) == render.size_bytes
+    assert (render.width, render.height) == (1080, 1920)
+    assert 30_000 <= (render.duration_ms or 0) <= 60_000
+    video = render.probe["final"]["video"]
+    audio = render.probe["final"]["audio"]
+    assert (video["codec_name"], video["profile"], video["pix_fmt"]) == ("h264", "High", "yuv420p")
+    assert video["frame_rate"] == 30
+    assert (audio["codec_name"], audio["sample_rate"]) == ("aac", 48000)
+    assert render.probe["captions"]["safe_zone_violations"] == []
+    loudness = render.probe["loudness"]
+    assert abs(loudness["integrated_lufs"] + 14) <= 1.0
+    assert loudness["true_peak_dbtp"] <= -1.0
+    report = render.qa_report
+    assert report["verdict"] in {"pass", "warn"}
+    assert "not a guarantee" in report["disclaimer"]
+    metadata = db.get_one(PublishMetadata, run.current_metadata_id)
+    assert report["metadata_sha256"] == metadata.sha256
+    assert report["render_sha256"] == render.sha256
+    assert metadata.contains_synthetic_media is True
+    previews = db.scalars(
+        select(Render).where(Render.run_id == run.id, Render.kind == "preview")
+    ).all()
+    assert [p.status for p in previews] == ["ready"]
+    for uri in (render.manifest_uri, render.captions_uri, render.captions_vtt_uri,
+                render.contact_sheet_uri):  # fmt: skip
+        assert uri
+        assert _object(storage, uri)
+
+
 def test_rerunning_a_finished_run_changes_nothing(
     ctx: WorkflowContext, runner: Runner, channels: Channels, db: Session
 ) -> None:
@@ -168,7 +214,7 @@ def test_rerunning_a_finished_run_changes_nothing(
     before = db.scalar(select(func.count()).select_from(Asset).where(Asset.run_id == run_id))
 
     again = runner.advance(ctx, run_id, Queue.DEFAULT)
-    assert again.outcome == Outcome.IDLE  # blocked (stage unavailable) is not processing
+    assert again.outcome == Outcome.IDLE  # waiting for the owner is not processing
     after = db.scalar(select(func.count()).select_from(Asset).where(Asset.run_id == run_id))
     assert before == after
 
@@ -191,7 +237,7 @@ def test_tts_without_word_timings_goes_through_the_aligner(
 
     db.expire_all()
     run = db.get_one(WorkflowRun, run_id)
-    assert run.error_code == RunStopReason.STAGE_UNAVAILABLE.value
+    assert run.status == RunStatus.AWAITING_PUBLISH_APPROVAL.value
     steps = {a.step for a in db.scalars(select(StepAttempt).where(StepAttempt.run_id == run_id))}
     assert steps == EXPECTED_STEPS | {WorkflowStep.ALIGN.value}
     script = db.get_one(Script, run.current_script_id)

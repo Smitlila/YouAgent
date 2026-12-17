@@ -76,14 +76,23 @@ def narration_request(text: str, *, voice: str, language: str) -> TTSRequest:
     return TTSRequest(text=text, voice=voice, language=language)
 
 
+def _seed(run_seed: int, scene_index: int, kind: str, variant: int) -> int:
+    # Variant 0 keeps the original seed; each regeneration (variant >= 1) gets a new one.
+    parts: tuple[object, ...] = (run_seed, scene_index, kind)
+    if variant:
+        parts = (*parts, variant)
+    return stable_int(*parts) % (2**31)
+
+
 def still_request(
-    *, visual_prompt: str, style: str, run_seed: int, scene_index: int, caption: str
-) -> ImageRequest:
+    *, visual_prompt: str, style: str, run_seed: int, scene_index: int, caption: str,
+    variant: int = 0,
+) -> ImageRequest:  # fmt: skip
     return ImageRequest(
         prompt=f"{style}. {visual_prompt}"[:2000],
         width=FRAME_WIDTH,
         height=FRAME_HEIGHT,
-        seed=stable_int(run_seed, scene_index, "still") % (2**31),
+        seed=_seed(run_seed, scene_index, "still", variant),
         style=style[:200],
         caption=caption[:200],
     )
@@ -97,6 +106,7 @@ def clip_request(
     run_seed: int,
     scene_index: int,
     motion: str,
+    variant: int = 0,
 ) -> VideoRequest:
     seconds = max(1, min(MAX_VIDEO_SCENE_SECONDS, -(-duration_ms // 1000)))
     return VideoRequest(
@@ -105,7 +115,7 @@ def clip_request(
         duration_s=seconds,
         width=FRAME_WIDTH,
         height=FRAME_HEIGHT,
-        seed=stable_int(run_seed, scene_index, "clip") % (2**31),
+        seed=_seed(run_seed, scene_index, "clip", variant),
         motion=motion,
     )
 

@@ -23,7 +23,7 @@ def test_downgrade_to_base_and_upgrade_again(engine: Engine) -> None:
 
     command.upgrade(config, "head")
     tables = set(inspect(engine).get_table_names()) - {"alembic_version"}
-    assert len(tables) == 29
+    assert len(tables) == 31  # 0004 adds publish_metadata and idempotency_keys
     with engine.connect() as conn:
         triggers = set(
             conn.execute(text("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal")).scalars()

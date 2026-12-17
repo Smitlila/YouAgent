@@ -73,10 +73,17 @@ class Render(Model):
     )
     kind: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(16), default=RenderStatus.PENDING.value)
+    # `render:<run>:<input_sha256>:<kind>`: one render per kind for each exact set of inputs.
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True)
+    # SHA-256 of the canonical render inputs (timeline, asset hashes, editor version).
+    input_sha256: Mapped[str | None] = mapped_column(String(64))
     uri: Mapped[str | None] = mapped_column(Text)
     sha256: Mapped[str | None] = mapped_column(String(64))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     manifest_uri: Mapped[str | None] = mapped_column(Text)
-    captions_uri: Mapped[str | None] = mapped_column(Text)
+    captions_uri: Mapped[str | None] = mapped_column(Text)  # SRT
+    captions_vtt_uri: Mapped[str | None] = mapped_column(Text)
+    contact_sheet_uri: Mapped[str | None] = mapped_column(Text)
     width: Mapped[int | None] = mapped_column(Integer)
     height: Mapped[int | None] = mapped_column(Integer)
     duration_ms: Mapped[int | None] = mapped_column(Integer)

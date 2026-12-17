@@ -1,4 +1,4 @@
-"""Audit log (append-only) and the transactional outbox."""
+"""Audit log (append-only), the transactional outbox and API idempotency keys."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ForeignKey, Index, Integer, String, Text, Uuid, func, text
+from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -62,3 +62,27 @@ class OutboxEvent(Model):
     consumed_at: Mapped[datetime | None]
     last_error: Mapped[str | None] = mapped_column(Text)
     correlation_id: Mapped[str | None] = mapped_column(String(64))
+
+
+class IdempotencyKey(Model):
+    """The first response to an `Idempotency-Key`, replayed for repeats (D-046).
+
+    The row is inserted in the same transaction as the request's own changes, so the key
+    and its effects commit (or roll back) together. A concurrent duplicate waits on the
+    unique index and then replays the stored response.
+    """
+
+    __tablename__ = "idempotency_keys"
+    __table_args__ = (
+        UniqueConstraint("user_id", "key"),
+        Index("ix_idempotency_keys_expires_at", "expires_at"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    key: Mapped[str] = mapped_column(String(128))
+    # SHA-256 of method, route and canonical request body: a reused key with a different
+    # request is rejected instead of replaying an unrelated response.
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    status_code: Mapped[int] = mapped_column(Integer)
+    response_body: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    expires_at: Mapped[datetime]

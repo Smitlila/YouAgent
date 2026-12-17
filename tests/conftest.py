@@ -19,6 +19,9 @@ os.environ["POSTGRES_DB"] = "youagent_test"
 os.environ["YOUAGENT_REDIS_DB"] = "15"
 os.environ["YOUAGENT_LOG_JSON"] = "false"
 os.environ["YOUAGENT_LOG_LEVEL"] = "WARNING"
+# Faster final encodes; superfast still produces H.264 High (ultrafast would be Baseline).
+os.environ["YOUAGENT_RENDER_X264_PRESET"] = "superfast"
+os.environ["YOUAGENT_SSE_POLL_INTERVAL_S"] = "0.05"
 
 
 from backend.core.settings import Settings

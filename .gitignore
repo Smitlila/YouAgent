@@ -49,3 +49,6 @@ test-results/
 
 # Claude local settings
 .claude/settings.local.json
+
+# `make demo` downloads (large media never goes in the repo)
+demo-output/

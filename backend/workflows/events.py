@@ -37,6 +37,12 @@ class RunEventType(StrEnum):
     SPEND_APPROVAL_REQUIRED = "run.spend_approval_required"
     SPEND_DECIDED = "run.spend_decided"
     ASSET_READY = "asset.ready"
+    RENDER_READY = "render.ready"
+    QA_COMPLETED = "qa.completed"
+    APPROVED = "run.approved"
+    APPROVAL_INVALIDATED = "approval.invalidated"
+    REVISION_CREATED = "revision.created"
+    RETRIED = "run.retried"
 
 
 def _clip(value: Any) -> Any:

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from backend.core.settings import Settings
 from backend.providers.storage.base import ObjectStorage
+from backend.workflows.context import WorkflowContext
 
 
 @dataclass(slots=True)
@@ -20,3 +21,4 @@ class AppState:
     redis: redis.Redis
     storage: ObjectStorage
     migration_head: str | None
+    workflow: WorkflowContext

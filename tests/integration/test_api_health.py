@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import socket
 import time
 
@@ -74,13 +75,33 @@ def test_metrics_use_route_templates(client: TestClient) -> None:
 def test_openapi_documents_the_api(client: TestClient) -> None:
     spec = client.get("/api/v1/openapi.json").json()
     assert spec["info"]["title"] == "YouAgent API"
-    assert set(spec["paths"]) == {
-        "/api/v1/health",
-        "/api/v1/ready",
-        "/api/v1/auth/login",
-        "/api/v1/auth/logout",
-        "/api/v1/auth/me",
+    operations = {
+        f"{method.upper()} {path.removeprefix('/api/v1')}"
+        for path, ops in spec["paths"].items()
+        for method in ops
     }
+    # Spec §05 plus the supporting endpoints of ARCHITECTURE §7 that exist by M2b.
+    assert operations == {
+        "GET /health", "GET /ready",
+        "POST /auth/login", "POST /auth/logout", "GET /auth/me",
+        "GET /channels", "POST /channels", "GET /channels/{channel_id}",
+        "PATCH /channels/{channel_id}", "DELETE /channels/{channel_id}",
+        "GET /profiles", "POST /profiles", "GET /profiles/{profile_id}",
+        "PATCH /profiles/{profile_id}", "DELETE /profiles/{profile_id}",
+        "POST /assistant/parse", "POST /briefs",
+        "GET /runs", "POST /runs", "GET /runs/{run_id}", "GET /runs/{run_id}/events",
+        "POST /runs/{run_id}/cancel", "POST /runs/{run_id}/retry",
+        "POST /runs/{run_id}/approve-spend",
+        "GET /scripts/{script_id}", "PATCH /scripts/{script_id}",
+        "GET /storyboards/{storyboard_id}", "PATCH /storyboards/{storyboard_id}",
+        "POST /scenes/{scene_id}/regenerate",
+        "GET /metadata/{metadata_id}", "PATCH /metadata/{metadata_id}",
+        "GET /assets", "GET /assets/{asset_id}", "GET /renders", "GET /renders/{render_id}",
+        "POST /renders/{render_id}/approve", "POST /publish-jobs",
+        "GET /analytics", "GET /budget", "GET /audit", "GET /topics", "GET /providers",
+    }  # fmt: skip
+    assert "Idempotency-Key" in json.dumps(spec)
+    assert "If-Match" in json.dumps(spec)
     assert client.get("/api/v1/docs").status_code == 200
     assert client.get("/docs/oauth2-redirect").status_code == 404
 

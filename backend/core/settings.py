@@ -92,6 +92,7 @@ class Settings(BaseSettings):
     # Per-job scratch directories are created under this directory (system temp if unset).
     scratch_dir: Path | None = None
     ffmpeg_path: str = "ffmpeg"
+    ffprobe_path: str = "ffprobe"
     media_subprocess_timeout_s: int = Field(default=300, ge=5, le=3600)
     # An active run whose execution lock is free and that has not changed for this long is
     # re-queued by the recovery sweep (a worker died mid-step).
@@ -102,6 +103,27 @@ class Settings(BaseSettings):
     # Countdown before re-trying a delivery whose run is still locked by another worker.
     workflow_lock_retry_s: int = Field(default=5, ge=1, le=300)
     checkpointer_pool_max_size: int = Field(default=4, ge=1, le=20)
+
+    # --- Rendering and QA (M2b, D-042/D-043) ------------------------------------
+    # Integrated loudness target (spec §06) and the accepted tolerance around it.
+    render_loudness_lufs: float = Field(default=-14.0, ge=-30.0, le=-5.0)
+    render_loudness_tolerance_lu: float = Field(default=1.0, gt=0, le=3.0)
+    # Ceiling for the measured true peak of the final file (spec §06: <= -1 dBTP).
+    render_true_peak_max_dbtp: float = Field(default=-1.0, ge=-9.0, le=0.0)
+    # x264 speed/quality trade-off for the final encode (tests use a faster preset).
+    render_x264_preset: Literal[
+        "ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"
+    ] = "medium"
+    render_x264_crf: int = Field(default=20, ge=14, le=30)
+    render_music_enabled: bool = True
+
+    # --- API conventions (M2b) ------------------------------------------------
+    idempotency_ttl_hours: int = Field(default=24, ge=1, le=24 * 30)
+    sse_poll_interval_s: float = Field(default=1.0, gt=0, le=10)
+    sse_heartbeat_s: float = Field(default=15.0, gt=0, le=120)
+    # A stream ends after this long; EventSource reconnects with Last-Event-ID.
+    sse_max_stream_s: float = Field(default=300.0, gt=0, le=3600)
+    presigned_url_ttl_s: int = Field(default=300, ge=30, le=900)
 
     @model_validator(mode="after")
     def _validate_consistency(self) -> Self:

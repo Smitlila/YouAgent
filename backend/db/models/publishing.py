@@ -41,6 +41,9 @@ class Approval(Model):
     )
     render_sha256: Mapped[str] = mapped_column(String(64))
     metadata_sha256: Mapped[str] = mapped_column(String(64))
+    publish_metadata_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("publish_metadata.id", ondelete="RESTRICT"), index=True
+    )
     publish_metadata: Mapped[dict[str, Any]] = mapped_column("metadata", JSONB)
     privacy_status: Mapped[str] = mapped_column(String(16), default=PrivacyStatus.PRIVATE.value)
     scheduled_at: Mapped[datetime | None]

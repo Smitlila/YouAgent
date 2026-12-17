@@ -1,7 +1,7 @@
 """The creative pipeline as a LangGraph graph (D-007). State holds IDs only.
 
     research → script → storyboard → spend_gate → narrate → align → retime → visuals
-             → rendering_unavailable (M2a end; replaced by rendering in M2b)
+             → render → qa → review_gate
 
 Every edge is conditional: a node that halts the run (failed, blocked, canceled) routes
 straight to END. Nodes are tagged with the Celery queue they run on; the executor pauses
@@ -32,7 +32,7 @@ class Queue(StrEnum):
     MEDIA = "media"
 
 
-RENDERING_UNAVAILABLE = "rendering_unavailable"
+REVIEW_GATE = "review_gate"
 ORDER: tuple[str, ...] = (
     WorkflowStep.RESEARCH.value,
     WorkflowStep.SCRIPT.value,
@@ -42,7 +42,9 @@ ORDER: tuple[str, ...] = (
     WorkflowStep.ALIGN.value,
     WorkflowStep.RETIME.value,
     WorkflowStep.VISUALS.value,
-    RENDERING_UNAVAILABLE,
+    WorkflowStep.RENDER.value,
+    WorkflowStep.QA.value,
+    REVIEW_GATE,
 )
 NODE_QUEUES: dict[str, Queue] = {
     WorkflowStep.RESEARCH.value: Queue.DEFAULT,
@@ -53,7 +55,10 @@ NODE_QUEUES: dict[str, Queue] = {
     WorkflowStep.ALIGN.value: Queue.MEDIA,
     WorkflowStep.RETIME.value: Queue.MEDIA,
     WorkflowStep.VISUALS.value: Queue.MEDIA,
-    RENDERING_UNAVAILABLE: Queue.MEDIA,
+    # FFmpeg rendering is media work (concurrency 1); QA and the gate are light.
+    WorkflowStep.RENDER.value: Queue.MEDIA,
+    WorkflowStep.QA.value: Queue.DEFAULT,
+    REVIEW_GATE: Queue.DEFAULT,
 }
 
 
@@ -71,7 +76,7 @@ def build_graph(
     for step, spec in nodes.STEPS.items():
         graph.add_node(step.value, partial(nodes.run_step, ctx, step=step, **spec))
     graph.add_node(WorkflowStep.SPEND_GATE.value, partial(nodes.spend_gate, ctx))
-    graph.add_node(RENDERING_UNAVAILABLE, partial(nodes.rendering_unavailable, ctx))
+    graph.add_node(REVIEW_GATE, partial(nodes.review_gate, ctx))
     graph.add_edge(START, ORDER[0])
     for current, following in pairwise(ORDER):
         graph.add_conditional_edges(current, _route(following), [following, END])

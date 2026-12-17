@@ -38,8 +38,7 @@ from backend.providers.mock.image import MockImage
 from backend.workflows.context import WorkflowContext
 from backend.workflows.events import list_run_events
 from backend.workflows.executor import Outcome
-from backend.workflows.runs import transition_run
-from backend.workflows.service import decide_spend
+from backend.workflows.service import decide_spend, retry_run
 from tests.integration.conftest import Owner
 from tests.workflow.conftest import Channels, ContextFactory, Runner, load_config, priced
 
@@ -104,10 +103,7 @@ def test_estimate_above_threshold_waits_then_approval_resumes(
     results = runner.run_inline(priced_ctx, run_id)
     assert results[-1].outcome == Outcome.FINISHED
     run = _run(db, run_id)
-    assert (run.status, run.error_code) == (
-        RunStatus.BLOCKED.value,
-        RunStopReason.STAGE_UNAVAILABLE.value,
-    )
+    assert (run.status, run.error_code) == (RunStatus.AWAITING_PUBLISH_APPROVAL.value, None)
     # Every image was reserved, then committed at its real (un-margined) price.
     reservations = db.scalars(
         select(BudgetReservation).where(BudgetReservation.run_id == run_id)
@@ -168,7 +164,7 @@ def test_estimate_within_the_auto_approve_limit_does_not_wait(
     results = runner.run_inline(priced_ctx, run_id)
     assert results[-1].outcome == Outcome.FINISHED
     run = _run(db, run_id)
-    assert run.error_code == RunStopReason.STAGE_UNAVAILABLE.value
+    assert run.status == RunStatus.AWAITING_PUBLISH_APPROVAL.value
     assert run.spend_decision is None
     assert (run.spend_estimate_micro_usd or 0) > 0
 
@@ -206,7 +202,7 @@ def test_brief_cap_is_enforced_across_runs_of_a_real_brief(
     )
     runner.run_inline(priced_ctx, first)
     run = _run(db, first)
-    assert run.error_code == RunStopReason.STAGE_UNAVAILABLE.value
+    assert run.status == RunStatus.AWAITING_PUBLISH_APPROVAL.value
     spent_first = _scene_count(db, run) * IMAGE_PRICE
     # Lower the brief's cap to what the first run spent plus 1 micro-USD. Each run on its
     # own is far below its $5 per-run cap; only the shared brief account can stop run 2.
@@ -275,12 +271,13 @@ def test_a_retried_call_after_a_failure_takes_a_new_budget_hold(
         )
     ).one()
 
-    # What `/retry` (M2b) will do: back to the failed stage, then advance.
-    transition_run(db, run_id, RunStatus.GENERATING)
+    # `POST /runs/{id}/retry`: back to the failed stage, then advance.
+    retry_run(db, run_id, actor_id=channels.owner.id)
     db.commit()
+    assert _run(db, run_id).status == RunStatus.GENERATING.value
     results = runner.run_inline(priced_ctx, run_id)
     run = _run(db, run_id)
-    assert run.error_code == RunStopReason.STAGE_UNAVAILABLE.value, (results, run.status)
+    assert run.status == RunStatus.AWAITING_PUBLISH_APPROVAL.value, (results, run.error_code)
     scenes = _scene_count(db, run)
     reservations = db.scalars(select(BudgetReservation)).all()
     committed = [r for r in reservations if r.status == ReservationStatus.COMMITTED.value]

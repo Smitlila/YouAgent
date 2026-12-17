@@ -1,4 +1,4 @@
-"""`youagent brief`: create a brief from plain language (the API arrives in M2b)."""
+"""`youagent brief`: create a brief from plain language (also available as POST /briefs)."""
 
 from __future__ import annotations
 
@@ -57,3 +57,11 @@ def test_brief_reports_invalid_requests(db: Session, owner: Owner) -> None:
     result = runner.invoke(app, ["brief", "Another short about bees", "--no-wait"])
     assert result.exit_code == 1
     assert "prohibits" in result.output
+
+
+def test_demo_reports_a_run_that_did_not_finish(db: Session, owner: Owner) -> None:
+    result = runner.invoke(app, ["demo", "--timeout-s", "1"])
+    assert result.exit_code == 1
+    assert "the run stopped at queued" in result.output
+    brief = db.scalars(select(Brief)).one()
+    assert brief.count == 1

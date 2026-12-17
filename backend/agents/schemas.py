@@ -78,3 +78,11 @@ class SceneProposal(_LLMOutput):
 class StoryboardProposal(_LLMOutput):
     visual_style: str = Field(min_length=3, max_length=200)
     scenes: list[SceneProposal] = Field(min_length=2, max_length=20)
+
+
+class MetadataProposal(_LLMOutput):
+    """Title, description and tags proposed by the QA/SEO agent (validated again in code)."""
+
+    title: str = Field(min_length=10, max_length=90)
+    description: str = Field(min_length=20, max_length=1500)
+    tags: list[str] = Field(min_length=1, max_length=12)

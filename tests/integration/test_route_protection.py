@@ -26,7 +26,7 @@ def test_all_non_public_routes_require_authentication(client: TestClient) -> Non
             response = client.request(verb, concrete, json={})
             assert response.status_code == 401, f"{verb} {path} -> {response.status_code}"
             checked += 1
-    assert checked >= 2  # logout and me today; grows with every phase
+    assert checked >= 39  # every M2b route
 
 
 def test_public_allow_list_matches_the_spec(client: TestClient) -> None:

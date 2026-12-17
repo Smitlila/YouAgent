@@ -14,6 +14,9 @@ Rules beyond the happy path:
 - **Edits after render:** `awaiting_publish_approval`, `approved` and `scheduled` can go back
   to `storyboarding` (script edit), `generating` (scene edit) or `awaiting_publish_approval`
   (metadata edit), which invalidates the approval. Never once `uploading` has started.
+- **Edits that need new spend** (M2b, D-045): a scene edit or regeneration whose outstanding
+  cost is above the auto-approve threshold goes to `awaiting_spend_approval` instead of
+  `generating`, from the post-render states and from `failed` / `blocked`.
 - Upload-side reconciliation outcomes from `blocked` are defined with the publisher in M6;
   they will be added to this table (and its table-driven test), never elsewhere.
 """
@@ -32,7 +35,9 @@ RESUMABLE_STAGES: frozenset[S] = frozenset(
 # States in which a worker is (or should be) actively processing the run.
 PROCESSING: frozenset[S] = frozenset({S.QUEUED, *RESUMABLE_STAGES})
 _STOP = frozenset({S.FAILED, S.BLOCKED, S.CANCELED})
-_EDIT_BACK = frozenset({S.STORYBOARDING, S.GENERATING, S.AWAITING_PUBLISH_APPROVAL})
+_EDIT_BACK = frozenset(
+    {S.STORYBOARDING, S.AWAITING_SPEND_APPROVAL, S.GENERATING, S.AWAITING_PUBLISH_APPROVAL}
+)
 
 TRANSITIONS: Mapping[S, frozenset[S]] = {
     S.QUEUED: frozenset({S.RESEARCHING}) | _STOP,
@@ -49,8 +54,8 @@ TRANSITIONS: Mapping[S, frozenset[S]] = {
     S.SCHEDULED: frozenset({S.UPLOADING, S.CANCELED, *_EDIT_BACK}),
     S.UPLOADING: frozenset({S.PUBLISHED, S.UPLOAD_UNKNOWN}),
     S.UPLOAD_UNKNOWN: frozenset({S.PUBLISHED, S.BLOCKED}),
-    S.FAILED: RESUMABLE_STAGES | {S.CANCELED},
-    S.BLOCKED: RESUMABLE_STAGES | {S.CANCELED},
+    S.FAILED: RESUMABLE_STAGES | {S.AWAITING_SPEND_APPROVAL, S.CANCELED},
+    S.BLOCKED: RESUMABLE_STAGES | {S.AWAITING_SPEND_APPROVAL, S.CANCELED},
     S.PUBLISHED: frozenset(),
     S.CANCELED: frozenset(),
 }

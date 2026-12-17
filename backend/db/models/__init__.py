@@ -6,6 +6,7 @@ from backend.db.models.content import (
     Brief,
     Claim,
     ClaimSource,
+    PublishMetadata,
     Scene,
     Script,
     Source,
@@ -21,7 +22,7 @@ from backend.db.models.learning import (
 )
 from backend.db.models.media import Asset, Render
 from backend.db.models.publishing import AnalyticsSnapshot, Approval, PublishJob
-from backend.db.models.system import AuditEvent, OutboxEvent
+from backend.db.models.system import AuditEvent, IdempotencyKey, OutboxEvent
 from backend.db.models.workflow import RunEvent, StepAttempt, WorkflowRun
 
 __all__ = [
@@ -39,9 +40,11 @@ __all__ = [
     "CostLedgerEntry",
     "Experiment",
     "ExperimentAssignment",
+    "IdempotencyKey",
     "Memory",
     "OutboxEvent",
     "PublishJob",
+    "PublishMetadata",
     "Render",
     "RunEvent",
     "Scene",

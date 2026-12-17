@@ -49,6 +49,8 @@ class WorkflowStep(StrEnum):
     ALIGN = "align"
     RETIME = "retime"
     VISUALS = "visuals"
+    RENDER = "render"
+    QA = "qa"
 
 
 class SpendDecision(StrEnum):
@@ -64,16 +66,21 @@ class RunStopReason(StrEnum):
     PRICING_UNKNOWN = "pricing_unknown"
     PROVIDER_DISABLED = "provider_disabled"
     AMBIGUOUS_PAID_OUTCOME = "ambiguous_paid_outcome"
+    QA_FAILED = "qa_failed"
+    # Historical (M2a): runs that finished generating before rendering existed. `/retry`
+    # moves them on to rendering.
     STAGE_UNAVAILABLE = "stage_unavailable"
-    # failed: an error occurred; `/retry` (M2b) resumes from the last checkpoint
+    # failed: an error occurred; `/retry` resumes from the last checkpoint
     PROVIDER_ERROR = "provider_error"
     LLM_OUTPUT_INVALID = "llm_output_invalid"
     VALIDATION_ERROR = "validation_error"
     INSUFFICIENT_EVIDENCE = "insufficient_evidence"
     TOO_MANY_ATTEMPTS = "too_many_attempts"
+    RENDER_ERROR = "render_error"
     INTERNAL_ERROR = "internal_error"
     # canceled
     SPEND_REJECTED = "spend_rejected"
+    OWNER_CANCELED = "owner_canceled"
 
 
 class StepStatus(StrEnum):
@@ -145,6 +152,21 @@ class RenderStatus(StrEnum):
     PENDING = "pending"
     READY = "ready"
     FAILED = "failed"
+
+
+class QAVerdict(StrEnum):
+    # "pass" is a verdict, not a password.
+    PASS = "pass"  # noqa: S105  # nosec B105
+    WARN = "warn"
+    FAIL = "fail"
+
+
+class CheckStatus(StrEnum):
+    # "pass" is a check outcome, not a password.
+    PASS = "pass"  # noqa: S105  # nosec B105
+    WARN = "warn"
+    FAIL = "fail"
+    INFO = "info"
 
 
 class ApprovalStatus(StrEnum):

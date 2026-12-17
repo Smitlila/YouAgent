@@ -42,6 +42,7 @@ from tests.integration.conftest import ROOT, Owner
 _clean_state = integration._clean_state
 db = integration.db
 engine = integration.engine
+make_client = integration.make_client
 owner = integration.owner
 redis_client = integration.redis_client
 session_factory = integration.session_factory

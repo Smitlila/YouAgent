@@ -64,3 +64,34 @@ def most_similar_title(candidate: str, existing: Iterable[str]) -> Match | None:
         if best is None or score > best.score:
             best = Match(candidate=candidate, existing=other, score=score)
     return best
+
+
+# ------------------------------------------------------------- longer texts (M2b QA)
+def word_shingles(text: str, n: int = 3) -> frozenset[tuple[str, ...]]:
+    """Word n-grams of the normalized text; a short text is its own single shingle."""
+    words = normalize(text).split()
+    if len(words) < n:
+        return frozenset({tuple(words)}) if words else frozenset()
+    return frozenset(tuple(words[i : i + n]) for i in range(len(words) - n + 1))
+
+
+def text_similarity(a: str, b: str) -> float:
+    """Jaccard similarity of word 3-grams: 1.0 for the same wording, ~0 for unrelated text."""
+    return jaccard(word_shingles(a), word_shingles(b))
+
+
+@dataclass(frozen=True, slots=True)
+class TextMatch:
+    other_id: str
+    score: float
+
+
+def most_similar_text(candidate: str, others: Iterable[tuple[str, str]]) -> TextMatch | None:
+    """The most similar of `others` (id, text) to `candidate`."""
+    shingles = word_shingles(candidate)
+    best: TextMatch | None = None
+    for other_id, text in others:
+        score = jaccard(shingles, word_shingles(text))
+        if best is None or score > best.score:
+            best = TextMatch(other_id=other_id, score=score)
+    return best

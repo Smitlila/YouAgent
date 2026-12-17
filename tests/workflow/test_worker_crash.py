@@ -1,4 +1,5 @@
-"""M2a acceptance: kill the worker during `generating`, restart it, and the run completes.
+"""M2a/M2b acceptance: kill the worker during `generating` or `rendering`, restart it, and
+the run completes with a valid final MP4.
 
 Real Celery worker processes (prefork, both queues), real Redis, PostgreSQL and Garage.
 The mock image provider is slowed down so the kill lands in the middle of `visuals`.
@@ -29,10 +30,11 @@ import yaml
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from backend.db.models import Asset, Scene, StepAttempt, WorkflowRun
-from backend.domain.enums import AssetKind, AssetStatus, RunStatus, RunStopReason, StepStatus
+from backend.db.models import Asset, Render, Scene, StepAttempt, WorkflowRun
+from backend.domain.enums import AssetKind, AssetStatus, RunStatus, StepStatus
 from backend.workers.celery_app import app, send_via_celery
 from backend.workers.outbox import commit_and_kick
+from backend.workflows.state_machine import PROCESSING
 from tests.integration.conftest import ROOT
 from tests.workflow.conftest import Channels, load_config
 
@@ -106,6 +108,25 @@ def wait_for(predicate: Callable[[], bool], timeout_s: float, what: str) -> None
 TERMINAL_OR_STOPPED = {s.value for s in (RunStatus.FAILED, RunStatus.CANCELED, RunStatus.BLOCKED)}
 
 
+def stopped(db: Session, run_id: uuid.UUID) -> bool:
+    db.expire_all()
+    return RunStatus(db.get_one(WorkflowRun, run_id).status) not in PROCESSING
+
+
+def recover_until_retried(db: Session, run_id: uuid.UUID, step: str) -> None:
+    """Beat would send `workflow.recover` every interval; the stall threshold is 5 s."""
+
+    def retried() -> bool:
+        app.send_task("youagent.workflow.recover", queue="default")
+        db.expire_all()
+        attempts = db.scalars(
+            select(StepAttempt).where(StepAttempt.run_id == run_id, StepAttempt.step == step)
+        ).all()
+        return len(attempts) >= 2
+
+    wait_for(retried, 90, f"the recovery sweep to restart {step}")
+
+
 def ready_images(db: Session, run_id: uuid.UUID) -> list[Asset]:
     db.expire_all()
     return list(db.scalars(select(Asset).where(
@@ -158,29 +179,13 @@ def test_killed_worker_mid_generation_resumes_without_redoing_work(
 
     start_worker("second")
 
-    # Beat would send this every `workflow_recover_interval_s`; the stall threshold is 5 s.
-    def recovered() -> bool:
-        app.send_task("youagent.workflow.recover", queue="default")
-        db.expire_all()
-        attempts = db.scalars(
-            select(StepAttempt).where(StepAttempt.run_id == run_id, StepAttempt.step == "visuals")
-        ).all()
-        return len(attempts) >= 2
+    recover_until_retried(db, run_id, "visuals")
 
-    wait_for(recovered, 90, "the recovery sweep to restart the run")
-
-    def finished() -> bool:
-        db.expire_all()
-        return db.get_one(WorkflowRun, run_id).status != RunStatus.GENERATING.value
-
-    wait_for(finished, 180, "the run to finish generating")
+    wait_for(lambda: stopped(db, run_id), 240, "the run to finish")
 
     db.expire_all()
     run = db.get_one(WorkflowRun, run_id)
-    assert (run.status, run.error_code) == (
-        RunStatus.BLOCKED.value,
-        RunStopReason.STAGE_UNAVAILABLE.value,
-    )
+    assert (run.status, run.error_code) == (RunStatus.AWAITING_PUBLISH_APPROVAL.value, None)
 
     attempts = db.scalars(
         select(StepAttempt).where(StepAttempt.run_id == run_id).order_by(StepAttempt.started_at)
@@ -206,3 +211,60 @@ def test_killed_worker_mid_generation_resumes_without_redoing_work(
     after = {a.id: (a.idempotency_key, a.sha256, a.uri, a.updated_at) for a in assets}
     for asset_id, snapshot in before.items():
         assert after[asset_id] == snapshot, "an asset made before the crash was redone"
+
+
+@pytest.mark.timeout(400)
+def test_killed_worker_mid_render_resumes_and_the_final_mp4_is_valid(
+    start_worker: Callable[[str], Worker],
+    channels: Channels,
+    db: Session,
+    session_factory: sessionmaker[Session],
+) -> None:
+    run_id = channels.brief(channels.create())[0]
+    first = start_worker("first")
+    commit_and_kick(db, session_factory, send_via_celery)
+
+    def rendering() -> bool:
+        db.expire_all()
+        run = db.get_one(WorkflowRun, run_id)
+        if run.status in TERMINAL_OR_STOPPED:
+            raise AssertionError(f"run stopped before the crash: {run.status} ({run.error_code})")
+        return run.status == RunStatus.RENDERING.value
+
+    wait_for(rendering, 180, "the render to start")
+    time.sleep(1.5)  # FFmpeg is now encoding
+    first.kill()
+    db.expire_all()
+    assert db.get_one(WorkflowRun, run_id).status == RunStatus.RENDERING.value
+    assert db.scalar(select(func.count()).select_from(Render).where(
+        Render.run_id == run_id, Render.status == "ready")) == 0, "killed too late"  # fmt: skip
+    db.rollback()
+
+    start_worker("second")
+    recover_until_retried(db, run_id, "render")
+    wait_for(lambda: stopped(db, run_id), 240, "the run to finish")
+
+    db.expire_all()
+    run = db.get_one(WorkflowRun, run_id)
+    assert (run.status, run.error_code) == (RunStatus.AWAITING_PUBLISH_APPROVAL.value, None)
+    renders = db.scalars(
+        select(StepAttempt).where(StepAttempt.run_id == run_id, StepAttempt.step == "render")
+        .order_by(StepAttempt.attempt)
+    ).all()  # fmt: skip
+    assert [(a.attempt, a.status, a.error_kind) for a in renders] == [
+        (1, StepStatus.FAILED.value, "interrupted"),
+        (2, StepStatus.SUCCEEDED.value, None),
+    ]
+    for step in ("visuals", "narrate"):  # finished steps did not run again
+        count = db.scalar(select(func.count()).select_from(StepAttempt).where(
+            StepAttempt.run_id == run_id, StepAttempt.step == step))  # fmt: skip
+        assert count == 1, step
+    rows = db.scalars(select(Render).where(Render.run_id == run_id)).all()
+    assert sorted((r.kind, r.status) for r in rows) == [("final", "ready"), ("preview", "ready")]
+    final = db.get_one(Render, run.current_render_id)
+    video = final.probe["final"]["video"]
+    assert (video["codec_name"], video["profile"], video["width"], video["height"]) == (
+        "h264", "High", 1080, 1920,
+    )  # fmt: skip
+    assert 30_000 <= (final.duration_ms or 0) <= 60_000
+    assert abs(final.probe["loudness"]["integrated_lufs"] + 14) <= 1.0

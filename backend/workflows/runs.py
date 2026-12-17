@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import func, select, update
@@ -201,16 +202,19 @@ def close_interrupted_attempts(session: Session, run_id: uuid.UUID) -> int:
     return len(closed)
 
 
-def failed_attempt_count(session: Session, run_id: uuid.UUID, step: WorkflowStep) -> int:
-    return int(
-        session.scalar(
-            select(func.count())
-            .select_from(StepAttempt)
-            .where(
-                StepAttempt.run_id == run_id,
-                StepAttempt.step == step.value,
-                StepAttempt.status == StepStatus.FAILED.value,
-            )
+def failed_attempt_count(
+    session: Session, run_id: uuid.UUID, step: WorkflowStep, *, since: datetime | None = None
+) -> int:
+    """Failed attempts of a step; with `since`, only those started after it (a retry)."""
+    query = (
+        select(func.count())
+        .select_from(StepAttempt)
+        .where(
+            StepAttempt.run_id == run_id,
+            StepAttempt.step == step.value,
+            StepAttempt.status == StepStatus.FAILED.value,
         )
-        or 0
     )
+    if since is not None:
+        query = query.where(StepAttempt.started_at > since)
+    return int(session.scalar(query) or 0)

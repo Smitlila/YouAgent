@@ -21,6 +21,7 @@ class ErrorCode(StrEnum):
     RATE_LIMITED = "rate_limited"
     METHOD_NOT_ALLOWED = "method_not_allowed"
     PAYLOAD_TOO_LARGE = "payload_too_large"
+    PRECONDITION_REQUIRED = "precondition_required"
     SERVICE_UNAVAILABLE = "service_unavailable"
     INTERNAL_ERROR = "internal_error"
 
@@ -40,6 +41,7 @@ HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.RATE_LIMITED: 429,
     ErrorCode.METHOD_NOT_ALLOWED: 405,
     ErrorCode.PAYLOAD_TOO_LARGE: 413,
+    ErrorCode.PRECONDITION_REQUIRED: 428,
     ErrorCode.SERVICE_UNAVAILABLE: 503,
     ErrorCode.INTERNAL_ERROR: 500,
 }
@@ -106,3 +108,21 @@ class PricingUnknownError(YouAgentError):
 
 class ProviderDisabledError(YouAgentError):
     code = ErrorCode.PROVIDER_DISABLED
+
+
+class StaleRevisionError(YouAgentError):
+    """The client edited a revision that is no longer current (If-Match mismatch)."""
+
+    code = ErrorCode.STALE_REVISION
+
+
+class PreconditionRequiredError(YouAgentError):
+    """A conditional request (If-Match) is required for this edit."""
+
+    code = ErrorCode.PRECONDITION_REQUIRED
+
+
+class ApprovalRequiredError(YouAgentError):
+    """The action needs a current, active approval bound to the exact render and metadata."""
+
+    code = ErrorCode.APPROVAL_REQUIRED

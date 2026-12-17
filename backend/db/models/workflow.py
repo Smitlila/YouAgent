@@ -52,7 +52,16 @@ class WorkflowRun(Model):
     current_storyboard_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("storyboards.id", ondelete="SET NULL", use_alter=True), index=True
     )
+    # The final render under review and the metadata it would be published with (M2b).
+    current_render_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("renders.id", ondelete="SET NULL", use_alter=True), index=True
+    )
+    current_metadata_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("publish_metadata.id", ondelete="SET NULL", use_alter=True), index=True
+    )
     idempotency_key: Mapped[str | None] = mapped_column(String(128), unique=True)
+    # Failed attempts before this moment do not count towards `workflow_max_step_attempts`.
+    last_retry_at: Mapped[datetime | None]
     error_code: Mapped[str | None] = mapped_column(String(64))
     error_message: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None]
