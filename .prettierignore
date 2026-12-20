@@ -1,0 +1,20 @@
+# Prettier formats the web workspace only; Python, YAML and docs have their own tools.
+*
+!apps/
+!apps/web/
+!apps/web/**
+!packages/
+!packages/contracts/
+!packages/contracts/**
+!tests/
+!tests/e2e/
+!tests/e2e/**
+!package.json
+apps/web/.next/
+apps/web/next-env.d.ts
+apps/web/coverage/
+**/node_modules/
+# Generated from the API: regenerate with `make contracts`, never hand-edit.
+packages/contracts/openapi.json
+packages/contracts/src/schema.d.ts
+tests/e2e/.output/

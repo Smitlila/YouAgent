@@ -72,7 +72,7 @@ from backend.providers.base import AlignmentResult
 from backend.workflows import calls
 from backend.workflows.context import RunFacts, WorkflowContext
 from backend.workflows.events import RunEventType, append_run_event
-from backend.workflows.runs import get_run
+from backend.workflows.runs import get_run, lock_run_first
 
 ALIGNMENT_SCHEMA_VERSION = 1
 RENDER_FACTS_SCHEMA_VERSION = 1
@@ -193,6 +193,7 @@ def _claim_renders(
 ) -> tuple[uuid.UUID, uuid.UUID, bool]:
     """(final id, preview id, already ready) for this exact set of inputs."""
     with ctx.sessions() as session, session.begin():
+        run = lock_run_first(session, facts.run_id)
         ids: dict[RenderKind, Render] = {}
         for kind in (RenderKind.FINAL, RenderKind.PREVIEW):
             key = render_key(facts.run_id, digest, kind)
@@ -208,7 +209,7 @@ def _claim_renders(
         final, preview = ids[RenderKind.FINAL], ids[RenderKind.PREVIEW]
         ready = final.status == RenderStatus.READY.value
         if ready:
-            get_run(session, facts.run_id, for_update=True).current_render_id = final.id
+            run.current_render_id = final.id
         return final.id, preview.id, ready
 
 

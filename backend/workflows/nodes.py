@@ -82,6 +82,7 @@ from backend.workflows.runs import (
     failed_attempt_count,
     finish_attempt,
     get_run,
+    lock_run_first,
     start_attempt,
     transition_run,
 )
@@ -148,7 +149,8 @@ DoneCheck = Callable[[Session, WorkflowRun], bool]
 
 def _stop_run(ctx: WorkflowContext, run_id: uuid.UUID, failure: Failure) -> None:
     with ctx.sessions() as session, session.begin():
-        current = RunStatus(get_run(session, run_id).status)
+        # Locked like cancel_run, so a cancel cannot slip in between this check and the move.
+        current = RunStatus(get_run(session, run_id, for_update=True).status)
         if current in {RunStatus.FAILED, RunStatus.BLOCKED, RunStatus.CANCELED}:
             return
         transition_run(
@@ -172,7 +174,10 @@ def run_step(
 ) -> GraphState:
     run_id = uuid.UUID(state["run_id"])
     with ctx.sessions() as session, session.begin():
-        run = get_run(session, run_id)
+        # Row lock, like cancel_run: the status checked here is still the status when the
+        # step moves the run and opens its attempt, so a concurrent cancel either lands first
+        # (and the step halts) or waits until the attempt exists (and is closed normally).
+        run = get_run(session, run_id, for_update=True)
         # A finished step is skipped whatever the run's status: a retried run restarts the
         # graph from the top and must pass through its completed steps to the failed one.
         if done is not None and done(session, run):
@@ -330,6 +335,7 @@ def _script(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) -> Non
                     style=facts.style, language=facts.language, seed=facts.seed),
     )  # fmt: skip
     with ctx.sessions() as session, session.begin():
+        run = lock_run_first(session, facts.run_id)
         script = Script(
             run_id=facts.run_id, revision=1, hook=draft.hook, body=draft.body,
             payoff=draft.payoff, claim_ids=[refs[r] for r in draft.claim_refs],
@@ -338,7 +344,7 @@ def _script(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) -> Non
         )  # fmt: skip
         session.add(script)
         session.flush()
-        get_run(session, facts.run_id, for_update=True).current_script_id = script.id
+        run.current_script_id = script.id
 
 
 # ----------------------------------------------------------------------- storyboard
@@ -382,6 +388,7 @@ def _storyboard(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) ->
                         seed=facts.seed),
     )  # fmt: skip
     with ctx.sessions() as session, session.begin():
+        run = lock_run_first(session, facts.run_id)
         last = session.scalar(
             select(func.max(Storyboard.revision)).where(Storyboard.run_id == facts.run_id)
         )
@@ -404,7 +411,7 @@ def _storyboard(ctx: WorkflowContext, facts: RunFacts, attempt_id: uuid.UUID) ->
                     est_cost_micro_usd=scene_estimate(ctx, scene.asset_type.value),
                 )
             )  # fmt: skip
-        get_run(session, facts.run_id, for_update=True).current_storyboard_id = storyboard.id
+        run.current_storyboard_id = storyboard.id
 
 
 def _storyboard_done(session: Session, run: WorkflowRun) -> bool:

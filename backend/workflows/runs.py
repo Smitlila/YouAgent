@@ -42,6 +42,16 @@ def get_run(session: Session, run_id: uuid.UUID, *, for_update: bool = False) ->
     return run
 
 
+def lock_run_first(session: Session, run_id: uuid.UUID) -> WorkflowRun:
+    """Lock the run row at the START of a transaction that will insert rows referencing it.
+
+    Inserting a child row takes Postgres's FOR KEY SHARE lock on the run; asking for FOR
+    UPDATE only afterwards deadlocks against a concurrent cancel (which locks the run first).
+    Every writer locks the run first, so they queue instead of deadlocking.
+    """
+    return get_run(session, run_id, for_update=True)
+
+
 def transition_run(
     session: Session,
     run_id: uuid.UUID,
@@ -176,8 +186,13 @@ def record_attempt_usage(
     session.flush()
 
 
-def close_interrupted_attempts(session: Session, run_id: uuid.UUID) -> int:
-    """Mark attempts left `running` by a dead worker as failed (`interrupted`).
+def close_interrupted_attempts(
+    session: Session,
+    run_id: uuid.UUID,
+    *,
+    message: str = "The worker stopped before this attempt finished.",
+) -> int:
+    """Mark attempts left `running` by a dead or failed worker as failed (`interrupted`).
 
     Only safe while holding the run's execution lock: then no live worker owns them.
     """
@@ -188,7 +203,7 @@ def close_interrupted_attempts(session: Session, run_id: uuid.UUID) -> int:
             status=StepStatus.FAILED.value,
             finished_at=utcnow(),
             error_kind=INTERRUPTED,
-            error_message="The worker stopped before this attempt finished.",
+            error_message=message,
         )
         .returning(StepAttempt.step, StepAttempt.attempt)
     ).all()

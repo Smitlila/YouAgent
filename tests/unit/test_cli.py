@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import json
 import stat
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from backend.cli import app, render_env
+from backend.cli import app, render_env, render_openapi
+from backend.core.settings import Settings
 
 runner = CliRunner()
 
@@ -88,3 +90,38 @@ def test_check_config_ok(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Non
     assert result.exit_code == 0, result.output
     assert "Configuration OK (environment=test, live_mode=False)" in result.output
     assert "a-real-password" not in result.output
+
+
+def _settings_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("POSTGRES_PASSWORD", "a-real-password")
+    monkeypatch.setenv("REDIS_PASSWORD", "another-real-one")
+    monkeypatch.setenv("YOUAGENT_S3_ACCESS_KEY_ID", "GKabc")
+    monkeypatch.setenv("YOUAGENT_S3_SECRET_ACCESS_KEY", "s3-secret-value")
+
+
+def test_openapi_export_is_stable_and_complete(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _settings_env(monkeypatch, tmp_path)
+    first = render_openapi(Settings())
+    assert first == render_openapi(Settings())  # byte-identical: safe for a drift check
+    assert first.endswith("}\n")
+    document = json.loads(first)
+    paths = document["paths"]
+    for path in ("/api/v1/auth/login", "/api/v1/assistant/parse", "/api/v1/runs/{run_id}/cancel"):
+        assert path in paths
+    assert "a-real-password" not in first
+    assert "s3-secret-value" not in first
+
+
+def test_openapi_command_writes_the_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _settings_env(monkeypatch, tmp_path)
+    monkeypatch.setattr("backend.cli.get_settings", Settings)
+    target = tmp_path / "out" / "openapi.json"
+    result = runner.invoke(app, ["openapi", "--output", str(target)])
+    assert result.exit_code == 0, result.output
+    assert target.read_text(encoding="utf-8").startswith("{")
+    printed = runner.invoke(app, ["openapi"])
+    assert printed.exit_code == 0
+    assert printed.stdout == target.read_text(encoding="utf-8")

@@ -182,6 +182,32 @@ services:
     depends_on: *app-deps
     stop_grace_period: 20s
 
+  # The dashboard. Browsers talk only to it; it proxies /api/v1 to the API (D-012, D-050).
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+    image: youagent-web:dev
+    environment:
+      YOUAGENT_API_ORIGIN: http://api:8000
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/apps/web/.next/cache:uid=10001,gid=10001
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    stop_grace_period: 20s
+
 volumes:
   pgdata:
   redisdata:

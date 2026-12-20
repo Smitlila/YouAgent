@@ -2,18 +2,18 @@
 
 | | |
 |---|---|
-| **Current phase** | M2b: Rendering, QA, approvals, API and demo (completes the spec's M2 gate) |
-| **Phase state** | ✅ Complete — approved by the owner on 2026-12-17 (UTC) and committed locally (not pushed) |
-| **Authorized phase** | **M2b**, authorized by the owner on 2026-12-16 ("start M2b") |
-| **Next phase** | M3a: UI foundation, onboarding, assistant (**not authorized**; needs the owner's explicit go-ahead) |
+| **Current phase** | M3a: UI foundation, onboarding, assistant (complete) |
+| **Phase state** | ✅ Complete: approved by the owner on 2026-12-19 ("yes I approve") and committed locally (not pushed) |
+| **Authorized phase** | **M3a**, authorized by the owner on 2026-12-19 ("yes start M3a") |
+| **Next phase** | M3b: Studio and dashboard (**not authorized**) |
 | **Mode** | Mock only. Live providers disabled. $0 spent |
-| **Git** | `main` tracks `origin` = https://github.com/Smitlila/YouAgent.git. M0 `0a18f5e`, M1 `b571d20`, M2a `3015846` and the CI fix `165f104` are pushed (owner-approved). Every push needs explicit owner approval |
-| **Last updated** | 2026-12-17 |
+| **Git** | `main` tracks `origin` = https://github.com/Smitlila/YouAgent.git. M0 `0a18f5e`, M1 `b571d20`, M2a `3015846`, the CI fix `165f104` and M2b `a9857b7` are all on `origin/main` (checked 2026-12-19; the M2b push was not recorded here before). Every push needs explicit owner approval |
+| **Last updated** | 2026-12-19 |
 
 ## Handoff / next action
-1. M2b is complete: approved by the owner and committed locally as `M2b: rendering, QA, approvals, API and demo (mock providers)`. The commit is **not pushed**.
-2. Stop here. M3a needs the owner's explicit authorization in the conversation; then start with its pre-implementation review.
-3. Every push to `origin/main` needs explicit owner approval.
+1. M3a is complete: approved 2026-12-19 and committed locally as "M3a: dashboard foundation, onboarding, assistant and live queue (mock providers)" (not pushed; pushing needs owner approval).
+2. Next: wait for the owner to authorize M3b (Studio and dashboard). Do not start it before then.
+3. Node 24 is needed for web work: `export PATH=/opt/homebrew/opt/node@24/bin:$PATH` (the Makefile does this itself).
 
 ## Development process (permanent)
 One phase at a time: authorize → review → implement → 10-step verification → completion report → owner approval → local commit → stop. See CLAUDE.md and IMPLEMENTATION_PLAN.md §A–B.
@@ -24,14 +24,71 @@ One phase at a time: authorize → review → implement → 10-step verification
 | M0 | Inspect, plan and technical review | ✅ complete | ✅ approved | docs reviewed | ✅ `0a18f5e` |
 | M1 | Foundation | ✅ complete | ✅ 2026-12-15 | ✅ 2026-12-16 | ✅ `b571d20` |
 | M2a | Core domain and durable workflow (mock) | ✅ complete | ✅ 2026-12-16 | ✅ 2026-12-16 | ✅ `3015846` |
-| M2b | Rendering, QA, approvals, API, demo | ✅ complete | ✅ 2026-12-16 | ✅ 2026-12-17 | ✅ local, not pushed |
-| M3a | UI foundation, onboarding, assistant | ⏳ | ❌ | — | — |
+| M2b | Rendering, QA, approvals, API, demo | ✅ complete | ✅ 2026-12-16 | ✅ 2026-12-17 | ✅ `a9857b7` |
+| M3a | UI foundation, onboarding, assistant | ✅ complete | ✅ 2026-12-19 | ✅ 2026-12-19 | ✅ local commit (not pushed) |
 | M3b | Studio and dashboard | ⏳ | ❌ | — | — |
 | M4 | Real AI integrations | ⏳ | ❌ | — | — |
 | M5 | Production quality | ⏳ | ❌ | — | — |
 | M6 | YouTube publishing and planner | ⏳ | ❌ | — | — |
 | M7 | Analytics, memory and learning | ⏳ | ❌ | — | — |
 | M8 | Hardening and delivery | ⏳ | ❌ | — | — |
+
+## M3a evidence (2026-12-19)
+All results below are actual command output from this machine (Node 24.24.0, Python 3.12).
+
+| Check | Command | Result |
+|---|---|---|
+| Lint + format | `make lint` (in `make check`) | ruff: all checks passed, 185 files formatted; contracts drift check: fresh; ESLint (`--max-warnings 0`, jsx-a11y recommended): clean; Prettier: clean |
+| Types | `make typecheck` | mypy --strict: no issues in 178 source files; `next typegen` + `tsc --noEmit` (web): clean; `tsc` (tests/e2e): clean |
+| Python regression | `make test` (in `make check`) | **749 passed**, 0 failed, 0 skipped, 14 min 19 s (unit, contract, integration, workflow incl. both real-worker crash tests) |
+| Python coverage | `make test` | **94.68 %** (threshold 85 %) |
+| Web unit tests | `make test-web` (Vitest 5.1) | **158 passed** in 13 files; coverage of `lib/**`: statements **98.79 %**, branches **95.78 %**, functions **97.24 %**, lines **98.86 %** (threshold 70 %) |
+| Production build | `make web-build` (`next build`, Next 16.5.3) | Compiled successfully; 8 routes (`/`, `/login`, `/onboarding`, `/assistant`, `/queue`, `/connections`, `/_not-found`, dynamic `/api/v1/[...path]`) |
+| Web image | `docker compose build web` | node:24.24.0-bookworm-slim, non-root uid 10001, read-only root, 401 MB; healthy in Compose |
+| Browser E2E | `make test-e2e` (Playwright 1.66.1, Chromium, throwaway `youagent_e2e` DB) | **6 passed**, 0 failed, 4.9 min: (1) mouse: login → 7-step onboarding (every saved field checked through the API) → assistant brief preview with cost → **2 runs** → live SSE progress → cancel one → the other reaches `awaiting_publish_approval`; (2) the same flow **keyboard only** (Tab/arrows/Enter/Space, focus moves checked); (3–6) axe + screenshots at 390×844 and 1440×900, light and dark. Throwaway DB dropped, its 20 stored objects deleted, plain stack restored healthy |
+| Accessibility | axe-core 4.14 in the E2E suite (WCAG 2.0/2.1 A + AA) | **0 serious / 0 critical** violations on every page and key state (login, login errors, overview, connections, 4 onboarding steps, assistant empty / preview / adjust, queue, queue with steps open, mobile navigation) × light/dark × 390×844/1440×900; `axe-findings.json` is `[]` (no findings of any impact) |
+| Layout | E2E | No page scrolls sideways at either size (checked on every scanned page); 54 full-page screenshots in `tests/e2e/.output/screenshots/`, reviewed for the queue, onboarding, assistant and overview in both sizes and themes |
+| Dependencies | `make audit` | pip-audit: no known vulnerabilities; `npm audit --omit=dev --audit-level=high`: 0 vulnerabilities (0 including dev dependencies too) |
+| Static security | `make audit` (bandit) | No issues |
+| Secrets | `make audit` (gitleaks dir + git) | No leaks found (gitignored build output `.next/`, `coverage/`, `tests/e2e/.output/` allow-listed: Next writes random per-build preview keys there) |
+| Disk | `docker system df` | 23 GiB free after pruning 6.2 GB of build cache; Playwright's Chromium adds 213 MB in `~/Library/Caches/ms-playwright` |
+
+**Bugs found and fixed during M3a verification (each covered by a test):**
+1. *(backend, from M2a)* Canceling a processing run could leave its current step `running` forever, which the queue then showed. Three causes: an unlocked check-then-transition in the step wrapper (`InvalidTransitionError` in the worker log), a lock-order deadlock between a cancel and transactions that insert rows referencing the run, and no clean-up when the retried task found the run stopped. Fixed per D-054; `tests/workflow/test_cancel.py` fails without the fix and passes with it; the E2E flows cancel runs mid-pipeline.
+2. On a phone the onboarding step list widened the whole page (654 px of sideways scroll): the grid's implicit column took the list's full width. Fixed with `minmax(0, 1fr)` columns; the overflow check now runs on every page.
+3. The account menu's accessible name did not contain its visible text (axe `label-content-name-mismatch`, WCAG 2.5.3). The name now starts with the visible email.
+4. The proxy buffered a request body completely before checking the 1 MiB limit. It now stops reading as soon as the limit is passed (`readBodyLimited`, 3 unit tests).
+5. Right after the wizard created the channel, the page briefly showed its loading state and unmounted the wizard. The new channel's profile is now fetched into the cache before the channel list changes.
+
+**Known limitations (later phases, not defects):**
+- The queue shows the global MOCK MODE banner and provider tiers; a per-run MOCK badge on rendered media comes with the studio's player (M3b), where the video is shown.
+- Watching, editing, approving and publishing a finished video are M3b/M6; the queue says so ("arrive with the studio (M3b)").
+- Connecting YouTube is M6: the button is visible but disabled, with that explanation.
+- The queue shows the latest 100 runs; older ones need paging (M3b dashboard).
+- The assistant conversation is not persisted: a brief is stored once confirmed, the chat around it is not.
+- Logins through the proxy all come from the web container's address, so the API's per-IP login limit counts every login together (the per-account limit still applies); acceptable on a loopback-only single-owner deployment (D-005), revisited in M8.
+- The E2E suite takes about 7 minutes and restarts the app containers twice (onto the throwaway database and back).
+
+## M3a pre-implementation review (2026-12-19)
+**Requirements in scope:** spec §02 (onboarding with every listed field; providers and YouTube connected separately with connection status and actionable errors; assistant: request → validated brief → estimated cost → approval, never shell execution; polished responsive dark/light UI with accessible controls and loading, empty and error states; mock values never shown as real), §03 (Next.js/TypeScript/Tailwind dashboard, `apps/web`, `packages/contracts`, Playwright, loopback only), §05 (the API contract the UI consumes), §09 (secure cookies, CSRF on mutations, no secrets in the UI), §10 M3 gate (Playwright mock flow; keyboard and mobile layouts), and the M3a scope and acceptance criteria in IMPLEMENTATION_PLAN.md, including the M1 carry-overs (prettier pre-commit hook, `npm audit` in `make audit`).
+**Dependencies:** M2b (`a9857b7`): every endpoint the UI needs exists (`/auth/*`, `/channels`, `/profiles`, `/providers`, `/assistant/parse`, `/briefs`, `/runs`, SSE, cancel/retry/approve-spend, `/budget`). No credentials, no spending, no external actions.
+**Architecture checks:** D-012 (same-origin proxy, HttpOnly session, CSRF double-submit; the API already allows Origin `http://127.0.0.1:3000` and `http://localhost:3000`), D-013 (UI shows key status, never values), D-017 (Next.js 16, strict TS, Tailwind 4, Radix, TanStack Query, next-themes, contracts generated from OpenAPI), D-025 (Vitest ≥ 70 % on logic modules, `npm audit --omit=dev --audit-level=high`), D-026 (container hardening), D-033 (pinning), D-046 (idempotency, ETag/If-Match, pagination, SSE resume).
+**Verified on this machine:** no web code exists yet (`apps/web` and `packages/contracts` are new). Host Node is 20.15 (end of life) and the only Homebrew Node is 23.10 (end of life). Node release lines today: 26 active LTS, 24 maintenance LTS until April 2028, 22 end of life April 2027. Latest stable on npm: Next 16.5.3, React 19.3.1, Tailwind 4.3.5, TanStack Query 5.108, radix-ui 1.9, openapi-typescript 7.13, openapi-fetch 0.17, Playwright 1.66.1, @axe-core/playwright 4.14 (Node ≥ 22.12), Vitest 5.1 and jsdom 31 (Node ^22.12 / ^24 / ≥ 26), ESLint 10.17, eslint-config-next 16.5.3, TypeScript 7.1.2. Disk: 22 GB free (95 % used).
+
+**Findings and adjustments (scope clarified, never dropped):**
+1. **Node 24 LTS** for the web container and host tooling (supersedes D-003's Node 22, which reaches end of life in April 2027). Vitest 5, jsdom 31 and axe need ≥ 22.12, so the host's Node 20.15 cannot run the web checks.
+2. **TypeScript 7 decision: not adopted; stay on 5.9.3.** typescript-eslint 8.76 (used by eslint-config-next) supports TypeScript `>=4.8.4 <6.1.0`, and openapi-typescript 7.13 needs `^5.x`. Re-check in M8.
+3. **Same-origin proxy as a Route Handler** (`apps/web/app/api/v1/[...path]`), not `rewrites`: a standalone build fixes rewrite destinations at build time, while the handler reads the API address at runtime, forwards only allow-listed headers, streams SSE, keeps every `Set-Cookie`, and applies timeouts. The API sees the web server's address, so the per-IP login limit counts all logins together; with one owner that is acceptable (documented).
+4. **Auth:** the session stays in the HttpOnly cookie; the UI checks `/auth/me` and sends `X-CSRF-Token` from the readable `ya_csrf` cookie on every mutation.
+5. **Onboarding maps every §02 field onto the existing profile (no schema change):** niche, audience, language, tone, visual identity (`visual_identity.style`, which the storyboard already uses, plus an accent colour for M5), voice (`voice.voice`, used by narration, plus a style note; real voice choices arrive with real narration in M4), duration (`target_seconds`), frequency, time zone, prohibited topics, monthly and per-run budgets, and approval policy (spend auto-approve threshold; publish approval is shown as always required, as the spec demands by default). The wizard saves each step as a profile revision with `If-Match`. A brand-new owner (no channel) is sent to onboarding; a channel whose niche is not chosen yet shows a "finish setup" card.
+6. **Connection panels:** providers per category from `GET /providers` (tier badge mock/local/paid, enabled or the actionable reason, such as the missing key variable). YouTube status comes from the channel's `connection_status`; connecting arrives in M6 and is shown honestly as not available yet.
+7. **Assistant:** `POST /assistant/parse` (no side effects) → editable brief preview showing which values were defaults → cost estimate (`$0` when every provider is free; "quoted after storyboarding, approval asked above your threshold" when a paid provider is active) → confirm with one `Idempotency-Key` per preview, so a double click never creates two briefs.
+8. **Production queue:** `GET /runs` refreshed in the background plus live SSE for at most 3 processing runs at once (browsers allow about 6 connections per origin over HTTP/1.1; more streams would stall the rest of the UI). Cancel asks for confirmation and shows the in-flight paid calls the API returns. Retry and spend approval appear when the run's `actions` allow them.
+9. **Contracts:** a `youagent openapi` command exports the OpenAPI document without a running server; `openapi-typescript` generates `packages/contracts`, and `openapi-fetch` gives the typed client. A drift check fails lint and CI when the generated types are stale.
+10. **Tooling:** npm workspaces at the repo root (one lockfile), Makefile targets extended (`lint`, `fmt`, `typecheck`, `test`, `test-e2e`, `audit` cover the web), a prettier pre-commit hook, a CI `web` job (actions pinned by SHA), and a hardened `web` Compose service (non-root, read-only, 127.0.0.1:3000).
+11. **E2E:** Playwright drives the real Compose stack on a throwaway database (never the owner's), reset between specs; axe on every page in both themes; screenshots at 390×844 and 1440×900 reviewed.
+
+**Owner decision needed before coding:** installing Node 24 LTS on the host (finding 1). Everything else is routine engineering, recorded as decisions D-048 onward.
 
 ## M2b pre-implementation review (2026-12-16)
 **Requirements in scope:** spec §04 (editor and captions; quality and SEO with the "not a guarantee" disclaimer; publisher approval tied to exact hashes, re-approval after edits), §05 (every API endpoint; pagination, error codes, auth, idempotency headers; stale revisions rejected), §06 (9:16 H.264/AAC 1080×1920 30 fps, 30–60 s; timing from the actual narration; word-level captions; safe zones; controlled transitions; licensed background audio; −14 LUFS / ≤ −1 dBTP; ffprobe and sampled-frame validation; reproducible manifest; caption export; reduced-resolution preview; mock mode makes a real playable MP4), §09 (argument arrays and timeouts for media tools; cancel discloses in-flight calls; restart safety), and the M2b acceptance criteria in IMPLEMENTATION_PLAN.md.
@@ -193,6 +250,7 @@ All results below are actual command output from this machine.
 | Creative pipeline (research → render → QA) | mock providers + real FFmpeg (host 9.1 and container 5.1) | real MP4s verified with ffprobe/ebur128 |
 | HTTP API (M2b) | real Postgres + Redis + Garage via the FastAPI app | |
 | Approval binding, edits, retry, cancel | real Postgres | publishing itself is M6 |
+| Dashboard (login, onboarding, assistant, queue, connections) | real Compose stack (web + API + workers) with mock providers, Playwright + axe | keyboard-only flow included |
 | AI / YouTube providers | mock only | M4 / M6 live |
 
 ## M0 evidence (2026-12-15)
@@ -226,6 +284,7 @@ All results below are actual command output from this machine.
 | B1 | Approve M0. Authorize `git init` + the local M0 commit | M0 close | ✅ done |
 | B2 | Authorize M1, including the Homebrew `uv` + `ffmpeg` installs and Docker pulls | M1 | ✅ done |
 | B8 | Approve M1 (completion report) → local commit | M1 close | ✅ done (`b571d20`) |
+| B9 | Approve M3a (completion report) → local commit | M3a close | ✅ done 2026-12-19 |
 | B3 | LLM tier (Opus 5.5 default / Sonnet 5.5 / mixed) | M4 live | 👤 pending (the default applies) |
 | B4 | API keys (Anthropic, Runway, BFL) + a smoke-test budget (~$3) | M4 live smoke | 👤 later |
 | B5 | Google Cloud OAuth client + channel connection | M6 live | 👤 later |
@@ -233,4 +292,4 @@ All results below are actual command output from this machine.
 | B7 | Licensed music/SFX tracks (optional; synthesized beds otherwise) | M5 | 👤 optional |
 
 ## Known risks
-See IMPLEMENTATION_PLAN.md §E. Disk: the data volume is ~90 % full (≈43 GB free); Docker build cache is ~7 GB and reclaimable.
+See IMPLEMENTATION_PLAN.md §E. Disk: ≈23 GB free on 2026-12-19 after pruning the Docker build cache; each image rebuild re-grows it by several GB.

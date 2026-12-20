@@ -1,0 +1,36 @@
+{
+  "name": "youagent-workspace",
+  "private": true,
+  "description": "YouAgent web workspace: the dashboard (apps/web), its API contracts (packages/contracts) and the browser tests (tests/e2e).",
+  "license": "UNLICENSED",
+  "workspaces": [
+    "packages/contracts",
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=24.11.0 <25"
+  },
+  "scripts": {
+    "contracts": "npm run generate --workspace @youagent/contracts",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test:e2e": "playwright test --config tests/e2e/playwright.config.ts"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1",
+    "prettier": "3.10.3",
+    "eslint": "10.17.0"
+  },
+  "overrides": {
+    "eslint-plugin-react": {
+      "eslint": "$eslint"
+    },
+    "eslint-plugin-jsx-a11y": {
+      "eslint": "$eslint"
+    },
+    "eslint-plugin-import": {
+      "eslint": "$eslint"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 # YouAgent — System Architecture
 
-Status: **design baseline, reviewed 2026-12-15** (see `docs/TECHNICAL_REVIEW.md`). Nothing is implemented yet. `BUILD_STATUS.md` tracks what exists.
+Status: **design baseline, reviewed 2026-12-15** (see `docs/TECHNICAL_REVIEW.md`), implemented through M3a. `BUILD_STATUS.md` tracks what exists; `DECISIONS.md` records where the build refined this design.
 
 ## 1. Overview
 
@@ -31,12 +31,12 @@ flowchart LR
 
 | Process | Image | Responsibility | Scale |
 |---|---|---|---|
-| `web` | node:22 | Dashboard. Proxies `/api/*` | 1 |
+| `web` | node:24 (standalone Next.js, non-root, read-only) | Dashboard. Proxies `/api/v1/*` to the API through a Route Handler (D-050) | 1 |
 | `api` | python:3.12 | REST + SSE, auth, validation, guarded state transitions, outbox writes, post-commit enqueue | 1+ (stateless) |
 | `beat` | python | Outbox sweep (every 2 s), stalled-run recovery (every 30 s, M2a), publish scheduler, analytics snapshots, reconcilers, backups, planner (opt-in). Each job runs under an advisory lock | **exactly 1** |
 | `worker` | python + ffmpeg (+ Kokoro, whisper from M4) | `default` queue (workflow planning steps, analytics, maintenance) and `publish` queue | 1 container |
 | `worker-media` | same image | `media` queue (narration, alignment, re-timing, visuals; later rendering) | concurrency **1** (D-037/D-038) |
-| `renderer` (M5) | node:22 + Chromium + Remotion | Motion-graphic templates, internal network only | 1 |
+| `renderer` (M5) | node:24 + Chromium + Remotion | Motion-graphic templates, internal network only | 1 |
 | `postgres`, `redis`, `garage` (+ `garage-init`) | official | Infrastructure | 1 |
 
 Graceful shutdown: Celery warm shutdown (`acks_late` re-queues unfinished work), uvicorn draining on SIGTERM, `stop_grace_period` set per service.
@@ -228,3 +228,26 @@ After `generating`, the graph runs **render** (queue `media`), then **qa** and t
 - arm64 macOS. All images are multi-arch. Kokoro and whisper run on CPU in containers, which is adequate for about 45 s of narration.
 - Docker VM: 8 GB RAM / 8 CPUs. The `media` queue concurrency is 1.
 - The disk was 90% full (46 GB free) on 2026-12-15. Expect about 10–15 GB for images and media. Intermediates are pruned after 14 days, and finals are kept.
+
+## 13. Dashboard (`apps/web`, M3a)
+```
+apps/web/
+  app/
+    api/v1/[...path]/route.ts   same-origin proxy to the API (runtime YOUAGENT_API_ORIGIN, header allow-lists, SSE streaming)
+    (auth)/login/               sign-in (no app shell)
+    (app)/layout.tsx            AuthGate (session) → SetupGate (no channel → onboarding) → AppShell
+    (app)/page.tsx              overview: setup status, queue counts, connections, month spend
+    (app)/onboarding/           7-step channel setup wizard (every spec §02 field), one profile revision per step
+    (app)/assistant/            request → brief preview (editable) → cost estimate → confirm
+    (app)/queue/                production queue: filters, live progress (SSE + polling), cancel, retry, spend approval
+    (app)/connections/          AI providers (tier, readiness, fix) and the YouTube connection, shown separately
+  components/                   app shell, connection panels, design-system primitives (components/ui)
+  hooks/                        TanStack Query hooks (one place for query keys), the live run-events hook
+  lib/                          pure, unit-tested logic: typed API client, errors, money, runs, SSE, onboarding, brief, proxy
+packages/contracts/             openapi.json (exported by `youagent openapi`) + generated schema.d.ts
+tests/e2e/                      Playwright specs and the throwaway-database helper
+```
+- Every request goes browser → web (`/api/v1/*`) → API. The session cookie is HttpOnly; mutations carry the CSRF token from the readable `ya_csrf` cookie (D-012, D-050).
+- API types come only from `packages/contracts`; `make contracts` regenerates them and `make lint` fails when they are stale (D-049, D-053).
+- The queue streams live events for up to three processing runs and polls the list for the rest (D-052).
+- Features of later phases are labelled as such in the UI (review and approval in M3b, YouTube in M6), never simulated.

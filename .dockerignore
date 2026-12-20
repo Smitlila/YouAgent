@@ -14,3 +14,8 @@ media
 node_modules
 docs
 tests
+**/.next
+**/coverage
+apps/web/next-env.d.ts
+*.tsbuildinfo
+demo-output

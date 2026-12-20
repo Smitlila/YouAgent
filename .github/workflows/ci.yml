@@ -13,9 +13,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  python:
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -24,24 +24,32 @@ jobs:
         with:
           version: "0.13.15"
           python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: "24.24.0"
+          cache: npm
       - name: Install dependencies
-        run: uv sync --frozen
+        run: |
+          uv sync --frozen
+          npm ci --no-audit
       - name: Install FFmpeg (mock video and media tests, D-036)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Generate throwaway local secrets
         run: make init-env
       - name: Start infrastructure
         run: docker compose up -d --wait postgres redis garage
-      - name: Lint
+      - name: Lint (Python, web, contracts drift check)
         run: make lint
-      - name: Type check
+      - name: Type check (mypy, tsc)
         run: make typecheck
-      - name: Tests with coverage
+      - name: Tests with coverage (pytest, Vitest)
         run: make test
+      - name: Dashboard production build
+        run: make web-build
       - name: Security audit
         run: make audit
-      - name: Build application image
-        run: docker compose build api
+      - name: Build application images
+        run: docker compose build api web
       - name: Service logs on failure
         if: failure()
         run: docker compose logs --tail=200

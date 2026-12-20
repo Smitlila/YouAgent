@@ -13,4 +13,8 @@ paths = [
   '''(^|/)\.(mypy|ruff|pytest)_cache/''',
   '''(^|/)backups/''',
   '''(^|/)htmlcov/''',
+  # Next.js build output: per-build random preview/encryption keys, regenerated every build.
+  '''(^|/)\.next/''',
+  '''(^|/)coverage/''',
+  '''(^|/)tests/e2e/\.output/''',
 ]

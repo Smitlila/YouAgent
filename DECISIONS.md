@@ -19,13 +19,13 @@ One Python codebase (`backend/` domain + `apps/api` HTTP layer) is deployed as t
 | Component | Version | Note |
 |---|---|---|
 | Python | **3.12** (Homebrew 3.12.9 on the host, `python:3.12-slim` in Docker) | The spec asks for 3.12. **Kokoro 0.9.4 requires Python <3.13**, so do not upgrade Python while Kokoro is in use. The host default `python3` is 3.11, so never use it here. |
-| Node | 22 LTS in containers | Host Node 20.15 is past end of life. Upgrading the host is an optional owner action. |
+| Node | ~~22 LTS in containers~~ **24 LTS** (superseded by D-048) | Host Node 20.15 is past end of life; the web tooling uses Homebrew `node@24` (keg-only), installed with the owner's approval on 2026-12-19. |
 | PostgreSQL | 16 (container) → `127.0.0.1:55432` | Native PG 14 already uses 5432. |
 | Redis | 8.x (container) → `127.0.0.1:56379` | Native Redis already uses 6379. kombu 5.7 requires `redis>=6.4,<9`. |
 | Object storage | **Garage** v2.x (container), see D-021 | Replaces MinIO. |
 
 Library baseline (latest stable on PyPI and npm, 2026-12-15; exact pins in lockfiles): FastAPI 0.168, Pydantic 2.14, SQLAlchemy 2.1, Alembic 1.20, Celery 5.7 / kombu 5.7, redis-py 8.2, LangGraph 1.3 + langgraph-checkpoint-postgres 3.3 (psycopg ≥3.2, psycopg-pool), psycopg 3.3, uvicorn 0.57, httpx 0.29, sse-starlette 4.0, uuid-utils 1.3 (UUIDv7), pytest 9.2, boto3 1.45, anthropic 2.21, google-api-python-client 2.204, kokoro 0.9.4, faster-whisper 1.2; Next.js 16.5, React 19.3, Tailwind 4.3, Playwright 1.66, Remotion 4.0.x, Zod 4.6.
-**TypeScript:** pin **5.9.x** until Next.js 16 compatibility with TS 7 (the native compiler) has been checked in M3a. Record the outcome here.
+**TypeScript:** pin **5.9.x** until Next.js 16 compatibility with TS 7 (the native compiler) has been checked in M3a. *Outcome (M3a): not adopted, see D-049.*
 
 ## D-004 Python packaging and tooling
 **Status:** Proposed (needs a host install of `uv`, which is part of the M1 authorization)
@@ -299,3 +299,51 @@ The mock video provider makes real H.264 clips by animating stills, so FFmpeg is
 - **Retry** (`failed` / `blocked`): resumes at the stage of the step that stopped (`spend_gate` re-quotes from `storyboarding`), sets `last_retry_at` so failed-attempt limits count from the retry, and refuses `ambiguous_paid_outcome`. Finished steps are skipped by their done-checks.
 - **Cancel:** allowed wherever the state machine allows it; the response lists paid calls still in flight (open reservations and submitted jobs), which may be charged anyway (spec §09). Active approvals are invalidated.
 - `youagent demo "<prompt>"` / `make demo` creates a one-run brief, follows it, and saves the final MP4, preview, captions, contact sheet, manifest, QA report and metadata to `demo-output/<run_id>/` (gitignored).
+
+## D-048 Node 24 LTS for the web (M3a)
+**Status:** Accepted, 2026-12-19 (supersedes the Node row of D-003)
+- The dashboard image is `node:24.24.0-bookworm-slim`, and host tooling uses Homebrew `node@24` (keg-only, so the owner's default `node` is untouched; the Makefile puts it first on `PATH`). CI uses `actions/setup-node` with Node 24.24.0.
+- **Why:** Vitest 5, jsdom 31 and @axe-core/playwright 4.14 need Node ≥ 22.12; Node 22 reaches end of life in April 2027, while Node 24 is supported until April 2028. Node 26 (the newest LTS) was not chosen because its ecosystem support is still young; re-check in M8.
+- `package.json` pins `engines.node` to `>=24.11.0 <25` with `engine-strict=true`, and npm 11 does not run dependency install scripts (only `fsevents`, which is optional, has one).
+
+## D-049 TypeScript 7 not adopted; lint and contract tooling (M3a)
+**Status:** Accepted, 2026-12-19 (resolves the TS 7 check in D-003)
+- **TypeScript stays on 5.9.3.** typescript-eslint 8.76 (used by eslint-config-next 16.5) supports TypeScript `>=4.8.4 <6.1.0`, and openapi-typescript 7.13 needs `^5.x`, so TS 7 (and 6.0) would break lint or contract generation. Re-check in M8.
+- **ESLint 10.17** (ESLint 9 is out of support). eslint-config-next declares `eslint >=9`, but three of its plugins (react, jsx-a11y, import) still declare peer ranges up to `^9`; npm `overrides` point them at the workspace ESLint, and a probe file confirmed their rules fire under ESLint 10. The full jsx-a11y recommended rule set is enabled on top of Next's rules.
+- Contracts are generated with `--root-types --root-types-no-schema-prefix --default-non-nullable=false`, so request fields that have server defaults stay optional in TypeScript (a `BriefCreate` without `count` is valid, as in the API).
+
+## D-050 Dashboard architecture: same-origin proxy and client-side session (M3a)
+**Status:** Accepted, 2026-12-19 (implements D-012, D-017)
+- **Proxy as a Route Handler** (`apps/web/app/api/v1/[...path]/route.ts`), not `rewrites`: a standalone build fixes rewrite destinations at build time, while the handler reads `YOUAGENT_API_ORIGIN` at runtime. It forwards only allow-listed request headers (cookie, CSRF, If-Match, Idempotency-Key, Last-Event-ID, Origin, …) and response headers (every `Set-Cookie`, ETag, Retry-After, correlation id, …), refuses unsafe path segments and bodies over 1 MiB, times ordinary requests out after 60 s, and streams SSE without a timeout (the API closes streams after 5 minutes). Response compression is off so streams are never buffered. When the API is unreachable it answers with the API's own error envelope (`service_unavailable`).
+- The API sees the web server's address, so the per-IP login limit (D-029) counts every login together; with one owner that is acceptable. The API still ignores forwarded headers.
+- **Session:** the HttpOnly cookie never reaches JavaScript. The UI checks `GET /auth/me`; any `unauthenticated` response marks the owner signed out and the auth gate sends them to `/login?next=…` (`next` accepts same-site paths only). Mutations send `X-CSRF-Token` read from the `ya_csrf` cookie. TanStack Query retries only transient failures (network, 5xx).
+- **Security headers** on every page: a same-origin CSP (Next.js and next-themes need inline scripts, so `script-src` has `'unsafe-inline'`; nothing else is allowed), `frame-ancestors 'none'`, `nosniff`, `no-referrer`, COOP and a restrictive Permissions-Policy.
+- **Container:** Next.js standalone output in a non-root (uid 10001), read-only container with a tmpfs cache, all capabilities dropped and `no-new-privileges`, published on 127.0.0.1:3000 only.
+- Pages are server components that set the title and render a client view; data views always handle loading, empty and error states; the error state shows the correlation id.
+
+## D-051 Onboarding and assistant behaviour (M3a)
+**Status:** Accepted, 2026-12-19
+- **Onboarding** maps every spec §02 field onto the existing channel profile, so no schema change was needed: niche, audience, language, tone; `visual_identity.style` (already used as the brief's default style) and `accent_color` (for M5 templates); `voice.voice` (used by narration) and `voice.style`; `target_seconds`, `frequency_per_day`, `timezone`; `prohibited_topics`; monthly and per-run budgets; `approval_policy` (spend auto-approve threshold; `require_publish_approval` is always written as `true` and shown as "always required", spec §01/§09).
+- Each step validates with the API's limits, then sends **only the changed fields** as one profile revision (`If-Match`); maps are merged so keys the form does not edit survive. A `stale_revision` reloads the profile while keeping the owner's typed values. Client-side rules on top of the API: the niche is required (spec: never assume one), per-video budget ≤ monthly budget, auto-approve ≤ per-video budget.
+- A brand-new owner (no channel) is sent to onboarding; a channel without a niche or style shows a "finish setup" notice. The time zone of an untouched profile defaults to the browser's zone. Channel and profile creation use one idempotency key per wizard visit.
+- **Assistant:** `POST /assistant/parse` (side-effect free) → an editable preview that says which values came from the channel setup → the cost estimate (`$0` only when every active provider is free; otherwise "quoted after storyboarding" with the approval threshold) → confirm with one idempotency key per preview. The conversation lives in the page only (not persisted); the API's developer-oriented `notes` are not shown, the UI writes its own explanations.
+
+## D-052 Live queue updates (M3a)
+**Status:** Accepted, 2026-12-19 (implements D-046's SSE contract in the UI)
+- The queue polls `GET /runs` every 4 s while any run is processing, and opens a live event stream for at most **3** processing runs (the newest): browsers allow about six HTTP/1.1 connections per origin, and more streams would stall the rest of the UI.
+- `RunEventStream` listens for every named event type, ignores events at or below its cursor (the browser's own `Last-Event-ID` reconnect can replay), resumes with `?after=<seq>` when the API ends a stream while the run is still processing (the 5-minute limit), and reports a permanent failure (for example an expired session) so the page falls back to polling. Bursts of events become one refetch (400 ms).
+- Status changes are announced in one polite live region. Cancel always asks for confirmation (focus starts on "Keep running") and shows the in-flight paid calls the API returns. Retry and spend approval appear only when the run's `actions` allow them. Review and approval of rendered videos arrive with the studio (M3b) and are labelled as such.
+
+## D-053 Web verification (M3a)
+**Status:** Accepted, 2026-12-19 (extends D-018, D-025)
+- **Vitest** covers the logic modules in `apps/web/lib` (threshold 70 % lines, branches, functions and statements; measured with v8).
+- **Playwright** (`make test-e2e`, `infra/scripts/e2e.sh`) drives the real Compose stack, the production web container included, on a throwaway `*_e2e` database: the script creates it, points the app containers at it with a Compose override, creates a one-off owner, and afterwards restores the plain stack, deletes the run's stored media by their exact URIs and drops the database. Specs reset it between flows (waiting until no run or step is active; the helper refuses any database whose name does not end in `_e2e`).
+- **Accessibility and layout:** axe with the WCAG 2.0/2.1 A and AA tags on every page and key states, in light and dark themes at 390×844 and 1440×900; any serious or critical violation fails, and so does any page that scrolls sideways. All findings are written to `tests/e2e/.output/axe-findings.json` and the screenshots to `tests/e2e/.output/screenshots/` (gitignored) for review.
+- `make lint` includes a **contracts drift check** (regenerate and compare checksums), and `make check` includes the production web build. CI runs the same targets with Node 24.
+
+## D-054 Run row lock ordering and stopped-run attempt clean-up (M3a, fixes an M2a defect)
+**Status:** Accepted, 2026-12-19 (extends D-008, D-046)
+The M3a browser tests cancel runs while they are processing and found a canceled run whose step stayed `running` for good. Three causes, each fixed:
+- **Check-then-move race.** `run_step` and `_stop_run` read the run's status without a lock, so a cancel could commit between the check and `ensure_status`, which then raised `InvalidTransitionError` ("cannot move from 'canceled' to 'researching'") and failed the task. Both now read the run `FOR UPDATE`, like `cancel_run`.
+- **Lock order.** A transaction that inserts rows referencing the run (script, storyboard, render rows) holds Postgres's implicit `FOR KEY SHARE` on the run row; asking for `FOR UPDATE` only afterwards deadlocks against a cancel that already holds it. **Rule:** a transaction that will both write rows referencing a run and lock the run takes the run lock first (`lock_run_first`).
+- **No clean-up after a stop.** When a worker fails with an infrastructure error (for example the deadlock above) after the run was stopped, the retried task found a non-processing run and returned `IDLE` without closing the attempt. The executor now closes such attempts (`interrupted`, "The run was canceled before this attempt finished.") whenever it holds the run lock and finds the run stopped or finished. Safe because no live worker can own a step while the lock is held.

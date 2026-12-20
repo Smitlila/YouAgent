@@ -108,6 +108,33 @@ def check_config() -> None:
     )
 
 
+def render_openapi(settings: Settings) -> str:
+    """The API's OpenAPI document as stable, pretty JSON (the web contracts' source)."""
+    import json  # noqa: PLC0415
+
+    from youagent_api.main import create_app  # noqa: PLC0415 - imports the whole API
+
+    # Building the schema needs no connections: they open in the app's lifespan only.
+    document = create_app(settings).openapi()
+    return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+
+
+@app.command("openapi")
+def openapi(
+    output: Annotated[
+        Path | None, typer.Option(help="Write to this file instead of standard output.")
+    ] = None,
+) -> None:
+    """Export the OpenAPI document (used to generate packages/contracts)."""
+    text = render_openapi(get_settings())
+    if output is None:
+        typer.echo(text, nl=False)
+        return
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(text, encoding="utf-8")
+    typer.echo(f"Wrote {output}.", err=True)
+
+
 def _create_runs(
     factory: Any, settings: Settings, prompt: str, *, count: int | None = None
 ) -> tuple[str, list[uuid.UUID]]:

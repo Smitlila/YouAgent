@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "description": "Playwright browser tests (ES modules). Run with make test-e2e.",
+  "type": "module"
+}

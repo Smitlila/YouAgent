@@ -29,6 +29,7 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 .coverage
+.coverage[ .]*
 htmlcov/
 *.egg-info/
 
@@ -39,6 +40,11 @@ out/
 dist/
 playwright-report/
 test-results/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+# Playwright output: screenshots, traces and reports from `make test-e2e`
+tests/e2e/.output/
 .turbo/
 
 # OS / editors

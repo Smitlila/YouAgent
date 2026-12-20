@@ -112,6 +112,14 @@ def _advance_locked(  # noqa: PLR0911 - one exit per executor outcome
         if status == RunStatus.AWAITING_SPEND_APPROVAL:
             return AdvanceResult(Outcome.WAITING)
         if status not in PROCESSING:
+            # The run was stopped (for example canceled) while a worker was inside a step, and
+            # that worker then died or hit an infrastructure error. Nothing will resume the
+            # step, so close its attempt now instead of leaving it `running` forever.
+            closed = close_interrupted_attempts(
+                session, run_id, message=f"The run was {status.value} before this attempt finished."
+            )
+            if closed:
+                log.warning("run_attempts_closed_after_stop", run_id=str(run_id), attempts=closed)
             return AdvanceResult(Outcome.IDLE)
         closed = close_interrupted_attempts(session, run_id)
         if closed:
